@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.0 (2026-10-12): a context chart against the limit, one set of sizes
+
+- **Context chart**: drawn against the model's context window (200k, or 1M when the
+  model id says `[1m]` or the session went past 200k) instead of the session's own
+  peak, so full means full. One solid area at full opacity (the faint cache-read
+  part was below 2:1 in every theme), a dashed line at the limit, a red tick per
+  compaction, 48px tall. Hover or focus a request for its numbers (cache read,
+  write, new, output); click or Enter still jumps to the turn.
+- **Step rows**: `cd <the project's folder> &&` is dropped from Bash rows, other home
+  paths read `~/…`; a Skill call and the skill text it loaded are one row with the
+  loaded size (skills loaded in parallel stay separate rows).
+- **One set of sizes**: six font sizes (11, 12.5, 14, 16, 18, 30) and three corner
+  radii (4, 6, 10) instead of twenty and twelve; a test fails on any new raw size.
+- **Icons** drawn in the text colour (maximize, restore, refresh, collapse, close)
+  instead of Unicode glyphs that differ between macOS, Windows and Linux; icon
+  buttons are 28px targets.
+- **Motion**: the tour highlight names what it animates and shares one easing curve.
+
 ## 1.5.1 (2026-10-12): design fixes
 
 From the design assessment (quality_reports/2026-10-12_design-assessment.md),

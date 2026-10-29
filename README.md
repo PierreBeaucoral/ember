@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/PierreBeaucoral/ember/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/PierreBeaucoral/ember/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Version 1.5.1" src="https://img.shields.io/badge/version-1.5.1-dd876d">
+  <img alt="Version 1.6.0" src="https://img.shields.io/badge/version-1.6.0-dd876d">
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-2ea44f">
   <img alt="macOS | Linux | Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey">
@@ -123,9 +123,10 @@ into any session in an embedded terminal.
 - **Compactions you can see**: a marker above each turn where the context was compacted
   ("From now on Claude works from a summary of everything above"), while every earlier
   turn stays readable here, unlike in the terminal
-- **Context-window chart**: one bar per API request, stacked into cache read, cache
-  write and uncached input, with automatic **compaction detection** (red bars where the
-  context dropped sharply). **Click a bar to jump to that turn** in the timeline
+- **Context-window chart**: how full the context window was at each API request,
+  against the model's limit (200k, or 1M for long-context sessions), with a dashed line at
+  the limit and automatic **compaction detection** (a red tick where the context dropped
+  sharply). Hover for the cache read / write / new split; **click to jump to that turn**
 - Token totals per session, deduplicated by request ID. **Jump to** chips for errors,
   agents, skills and compactions (and the keys **e**, **a**, **s**, **c**; **j**/**k** for turns) jump to the next
   one; the per-tool counts sit in the Context panel, where each chip jumps to the next call

@@ -224,6 +224,14 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
   const gap = Object.entries(THEMES).filter(([, t]) => Math.abs(okL(t.fg) - okL(t.dim)) < 0.12)
     .map(([n, t]) => `${n} ${(Math.abs(okL(t.fg) - okL(t.dim)) * 100).toFixed(0)}`);
   report("--fg and --dim stay >= 12 OKLab L apart (hierarchy)", !gap.length, gap.join("; "));
+  // sizes and radii come from the tokens; the exceptions are SVG text (drawing
+  // units), the Export page title, and the 1px corner of the error diamond
+  const rawSize = (html.match(/font-size:\s*\d+(\.\d+)?px|font:\s*(\d{3}\s+)?\d+(\.\d+)?px/g) || [])
+    .filter(x => !/^font-size:(9|22)px$/.test(x));
+  report("font sizes use the --fs-* tokens", !rawSize.length, rawSize.join(", "));
+  const rawRad = (html.match(/border-radius:\s*[^;}"'`]*\d+px/g) || [])
+    .filter(x => !/^border-radius:1px$/.test(x));
+  report("radii use the --r-* tokens", !rawRad.length, rawRad.join(", "));
   report("every theme passes WCAG AA contrast (" + Object.keys(THEMES).length + " themes)", !bad.length, bad.join("; "));
   // the stylesheet defaults are Ember Dark: keep them in step with the table
   const gd = THEMES["Ember Dark"], root = slice(":root {", "color-scheme: dark;");
@@ -572,19 +580,45 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("code span left alone", out.includes("<code>[[no-trailer]]</code>"), true);
 }
 
-/* ---------------- context chart: stacked + clickable ---------------- */
+/* ---------------- context chart: against the model limit + clickable ---------------- */
 {
-  const { renderChart } = (0, eval)(
-    "const document = {createElement: () => ({})}, fmtTok = String;" +
-    slice("function renderChart(series, onJump)", "/* ---------- memory ---------- */") + "\n({renderChart});");
+  const { renderChart, ctxLimit } = (0, eval)(
+    "const document = {createElement: () => ({setAttribute(){}, addEventListener(){}, querySelector: () => ({})})}, fmtTok = String;" +
+    slice("function ctxLimit(series){", "/* ---------- memory ---------- */") + "\n({renderChart, ctxLimit});");
   const series = [{context: 100, cache_read: 60, cache_creation: 30, input: 10, output: 5, entry: 7},
                   {context: 50, cache_read: 50, cache_creation: 0, input: 0, output: 1, entry: 9, compaction: true}];
   let jumped = null;
   const w = renderChart(series, i => { jumped = i; });
-  eq("one bar group per request", (w.innerHTML.match(/class="cbar/g) || []).length, 2);
-  eq("zero-height segments skipped", (w.innerHTML.match(/<rect class="s-/g) || []).length, 4);
+  eq("one hit target per request", (w.innerHTML.match(/class="cbar"/g) || []).length, 2);
+  eq("one area, drawn once", (w.innerHTML.match(/class="carea"/g) || []).length, 1);
+  eq("a tick per compaction", (w.innerHTML.match(/class="ccomp"/g) || []).length, 1);
+  eq("the limit is labelled", w.innerHTML.includes("200k limit"), true);
   w.onclick({ target: { closest: () => ({ dataset: { i: "1" } }) }, preventDefault() {} });
   eq("click jumps to the request's first timeline row", jumped, 9);
+  eq("limit: 200k by default", ctxLimit([{context: 150000}]), 200000);
+  eq("limit: 1M past 200k", ctxLimit([{context: 250000}]), 1000000);
+  eq("limit: 1M for a [1m] model", ctxLimit([{context: 10, model: "claude-opus-5-5[1m]"}]), 1000000);
+  // the drawn area is --bar at full opacity, so the bar/bg contrast check above covers what is on screen
+  report("chart area: --bar fill, no opacity", /\.carea \{ fill:var\(--bar\); \}/.test(html)
+         && !/\.carea[^}]*opacity/.test(html));
+}
+
+/* ---------------- step rows: short Bash targets, one row per skill ---------------- */
+{
+  const { shortCmd, isSkillPair } = (0, eval)("const firstLine = t => String(t).split('\\n')[0];" +
+    slice("// the session's folder is noise", "function rowPreview(e, cwd){") + "\n({shortCmd, isSkillPair});");
+  const cwd = "/Users/ann/Documents/These CERDI/EDGAR";
+  eq("cd into the session folder is dropped", shortCmd('cd "/Users/ann/Documents/These CERDI/EDGAR" && Rscript a.R', cwd), "Rscript a.R");
+  eq("unquoted, trailing slash", shortCmd("cd /tmp/x/ && ls", "/tmp/x"), "ls");
+  eq("cd elsewhere stays, home shortened", shortCmd("cd /Users/ann/other && ls", cwd), "cd ~/other && ls");
+  eq("no cwd: home still shortened", shortCmd("cat /Users/ann/a.txt", null), "cat ~/a.txt");
+  const call = n => ({kind: "tool", name: "Skill", input: {skill: n}}), text = n => ({kind: "meta", sub: "skill", title: "Skill " + n});
+  const s = {entries: [call("hallmark"), text("hallmark"), {kind: "tool", name: "Bash"},
+                       call("plug:design"), text("design"), call("a"), call("b"), text("a"), text("b")]};
+  eq("Skill call + its loaded text pair", isSkillPair(s, 0), true);
+  eq("plugin-prefixed skill pairs with its short name", isSkillPair(s, 3), true);
+  eq("parallel calls: a call is not paired with another skill's text", isSkillPair(s, 6), false);
+  eq("no pair otherwise", isSkillPair(s, 1) || isSkillPair(s, 2), false);
 }
 
 /* ---------------- terminal input ordering ---------------- */
