@@ -169,6 +169,8 @@ def open_app():
             return fail("Ember's server did not start.\n\n" + (why or f"See {log}"))
     try:
         url = server.launch_url(PORT)
+        if os.environ.get("EMBER_SELFTEST") == "pdf":      # tools/smoke_app.py window
+            url += "&selftest=pdf"
     except server.NotOurServer as e:
         return fail(f"Another program answers on port {PORT}: {e}.\n\n"
                     f"Quit it, or set PORT to another value.")

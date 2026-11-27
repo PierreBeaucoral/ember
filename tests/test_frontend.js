@@ -87,6 +87,15 @@ report("shQuote leaves plain paths alone", shQuote("/a/b-c_d.txt") === "/a/b-c_d
 report("shQuote quotes spaces, $ and quotes for POSIX", shQuote("/a/My $HOME/it's") === "'/a/My $HOME/it'\\''s'", shQuote("/a/My $HOME/it's"));
 report("shQuote double-quotes Windows paths", shQuote("C:\\My Docs\\f.txt") === '"C:\\My Docs\\f.txt"', shQuote("C:\\My Docs\\f.txt"));
 
+// fenced code is coloured by language, escaped piece by piece; unnamed languages stay plain
+check("syntax: python comment, string, number, keyword", "```py\nif x == 'a#b': y = 2  # note <b>\n```",
+  o => o.includes('<span class="sx-k">if</span>') && o.includes('<span class="sx-s">&#39;a#b&#39;</span>') ||
+       o.includes('<span class="sx-s">\'a#b\'</span>'));
+check("syntax: comment escaped and coloured", "```python\nx = 1  # a <b>\n```",
+  o => o.includes('<span class="sx-n">1</span>') && o.includes('sx-c') && !o.includes("<b>"));
+check("syntax: no language, no colour", "```\nif x: 1\n```", o => !o.includes("sx-"));
+check("syntax: js template string", "```js\nconst s = `a ${b}`\n```", o => o.includes('<span class="sx-k">const</span>') && o.includes("sx-s"));
+
 // must NOT render — transcripts are full of these
 check("price range", "costs $5 to $10 per unit", noMath);
 check("env vars", "export $PATH and $HOME are set", noMath);
@@ -212,6 +221,18 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
     }
   }
   report("1.5 tints: selected rows and review lines keep text >= 4.5:1", !tbad.length, tbad.join("; "));
+  // conversation step chips (2026-11-27): kind colour on 10% of itself over --bg; teal and violet
+  // (kRead, kAgent) are theme keys and must read on every surface too
+  const kbad = [];
+  for (const [n, t] of Object.entries(THEMES)) {
+    for (const k of ["kRead", "kAgent"]) {
+      if (!t[k]) { kbad.push(`${n} has no ${k}`); continue; }
+      for (const s of ["bg", "panel", "panel2"]) if (ratio(t[k], t[s]) < 4.5) kbad.push(`${n} ${k}/${s} ${ratio(t[k], t[s]).toFixed(2)}`);
+    }
+    for (const k of ["kRead", "kAgent", "ok", "tool", "user", "err", "think"])
+      if (t[k] && ratio(t[k], mix(t.bg, t[k], 0.10)) < 4.5) kbad.push(`${n} ${k} chip ${ratio(t[k], mix(t.bg, t[k], 0.10)).toFixed(2)}`);
+  }
+  report("step-kind chips and teal/violet >= 4.5:1 in every theme", !kbad.length, kbad.join("; "));
   // dim line numbers on those tints fall to ~4.1:1 in three themes: the gutter must keep --panel
   report("review gutter keeps --panel under the line tints",
          /\.gdl \.ln \{[^}]*background:var\(--panel\)/.test(html));
@@ -249,6 +270,31 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
                    .replace(slice("const LIGHT_ANSI = {", "const DEFAULT_THEME"), "");
   const hits = [...rest.matchAll(/#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b(?![\w-])/g)].map(m => m[0]);
   report("no hard-coded colours outside the theme tables", !hits.length, hits.join(", "));
+}
+
+/* The stylesheet styles each selector once per context. The 2026-11-27 merge folded 59 later
+   copies into their first rule; 87 remain where folding could change which rule wins (an equal-
+   specificity rule in between). The count may only go down. */
+{
+  const css = slice("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
+  const seen = new Map();
+  let dup = 0;
+  (function walk(s, ctx){
+    let i = 0;
+    while (i < s.length) {
+      const j = s.indexOf("{", i); if (j < 0) break;
+      const head = s.slice(i, j).trim().replace(/\s+/g, " ");
+      let d = 1, k = j + 1;
+      while (d && k < s.length) { if (s[k] === "{") d++; else if (s[k] === "}") d--; k++; }
+      if (/^@(media|container|supports)/.test(head)) walk(s.slice(j + 1, k - 1), ctx + head);
+      else if (!head.startsWith("@") && !/^(from|to|\d+%)/.test(head)) {
+        const key = ctx + "|" + head.replace(/^.*;/, "").trim();
+        if (seen.has(key)) dup++; else seen.set(key, 1);
+      }
+      i = k;
+    }
+  })(css.slice(css.indexOf(">") + 1), "");
+  report("duplicate CSS selectors do not grow (<= 87, now " + dup + ")", dup <= 87, dup + " later copies");
 }
 
 /* Rebranding must not replace an existing user's chosen theme. */
@@ -349,21 +395,10 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("rank: caps the list", rankItems(Array.from({length: 80}, (_, i) => ({label: "a" + i})), "a").length, 50);
 }
 
-/* ---------------- live-follow: tail splice ---------------- */
-{
-  const { spliceTail } = (0, eval)(slice("const spliceTail =", "const sessMtime =") + ";({spliceTail})");
-  const old = [{i: 0}, {i: 1}, {i: 2, result: null}, {i: 3}];
-  const r = {start: 2, entries: [{i: 2, result: "done"}, {i: 3}, {i: 4}]};
-  const next = spliceTail(old, r);
-  eq("tail splice keeps the head and appends", JSON.stringify(next.map(x => x.i)), "[0,1,2,3,4]");
-  eq("tail splice replaces the overlap", next[2].result, "done");
-  eq("tail splice does not mutate the old array", old.length, 4);
-}
-
 /* ---------------- turns, context attribution, cache timer ---------------- */
 {
   const T = (0, eval)(slice("/* ---------- turns ----", "/* ---------- end of the pure turn helpers") +
-    ";({isPrompt, groupTurns, turnOf, shortModel, turnInfo, turnSummary, contextIn, visibleContext, firstChange})");
+    ";({isPrompt, groupTurns, turnOf, shortModel, turnInfo, turnSummary, contextIn, visibleContext, patchLive})");
   const E = [
     {kind: "hook", ts: "2026-10-01T10:00:00Z", text: "x"},                                   // 0 preamble
     {kind: "user", ts: "2026-10-01T10:00:01Z", text: "do it", tok: 2},                       // 1 prompt
@@ -418,8 +453,35 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   const cut = {...s, entries: [...E.slice(0, 9), {kind: "compact", text: "x"}, ...E.slice(9)]};
   eq("only what follows the last compaction is visible",
      T.visibleContext(cut, T.groupTurns(cut.entries)).cats.map(c => c.cat).join(), "tools,text");
-  eq("firstChange: the overlap that differs", T.firstChange([{a: 1}, {a: 2}, {a: 3}], [{a: 1}, {a: 9}, {a: 3}, {a: 4}], 0), 1);
-  eq("firstChange: pure append", T.firstChange([{a: 1}], [{a: 1}, {a: 2}], 0), 1);
+  eq("groupTurns from an index regroups only the tail", JSON.stringify(T.groupTurns(E, 7).map(t => [t.start, t.end, t.prompt])),
+     "[[7,13,7]]");
+
+  // live patch: a late tool result redraws its own turn; an append extends the last turn or opens one
+  const P = {entries: [{kind: "user", text: "a"}, {kind: "tool", id: "t1", result: null}, {kind: "user", text: "b"}],
+             context_series: [{entry: 1, context: 5}], context: []};
+  let pt = T.groupTurns(P.entries);
+  const patch = {base: 3, series_base: 1, context_base: 0, totals: {requests: 2}, tool_counts: {Bash: 1},
+    updates: [{i: 1, id: "t1", e: {kind: "tool", id: "t1", result: "ok"}}],
+    entries: [{kind: "assistant", text: "done"}, {kind: "user", text: "c"}],
+    context_series: [{entry: 3, context: 9}], context: [{entry: 3, cat: "mentions", label: "x", tok: 1}]};
+  const got = T.patchLive(P, pt, patch);
+  eq("live patch: the late result lands on its row", P.entries[1].result, "ok");
+  eq("live patch: entries, points and context appended", [P.entries.length, P.context_series.length, P.context.length].join(), "5,2,1");
+  eq("live patch: turns regrouped from the last one", JSON.stringify(got.turns.map(t => [t.start, t.end])), "[[0,2],[2,4],[4,5]]");
+  eq("live patch: redraws the touched turns only", [...got.dirty].sort().join(), "0,1,2");
+  report("live patch: a base mismatch asks for a snapshot",
+         T.patchLive(P, got.turns, {...patch, updates: []}) === null
+         && T.patchLive(P, got.turns, {...patch, base: 5, series_base: 2, context_base: 1,
+                                       updates: [{i: 0, id: "t1", e: {}}], entries: []}) === null);
+
+  // a late result for a row the paged view holds only as a stub replaces the stub
+  const Q = {entries: [{kind: "user", stub: 1}, {kind: "tool", id: "t7", name: "Bash", stub: 1}, {kind: "user", text: "z"}],
+             context_series: [], context: []};
+  const q = T.patchLive(Q, T.groupTurns(Q.entries), {base: 3, series_base: 0, context_base: 0, totals: {}, tool_counts: {},
+    updates: [{i: 1, id: "t7", e: {kind: "tool", id: "t7", name: "Bash", result: "ok"}}], entries: [], context_series: [], context: []});
+  report("live patch: a late result fills a stub row", !!q && Q.entries[1].result === "ok" && !Q.entries[1].stub && q.dirty.has(0));
+  report("live patch: a stub with another id asks for a snapshot", T.patchLive(Q, q.turns, {base: 3, series_base: 0, context_base: 0,
+    updates: [{i: 0, id: "t7", e: {}}], entries: [], context_series: [], context: []}) === null);
 
   const { cacheState } = (0, eval)(slice("function cacheState(t, now){", "function tickCache(){") + ";({cacheState})");
   const t0 = Date.parse("2026-10-01T10:00:00Z");
@@ -580,24 +642,60 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("code span left alone", out.includes("<code>[[no-trailer]]</code>"), true);
 }
 
-/* ---------------- context chart: against the model limit + clickable ---------------- */
+/* ---------------- context chart: per-request limits, bounded points, one Tab stop ---------------- */
 {
-  const { renderChart, ctxLimit } = (0, eval)(
-    "const document = {createElement: () => ({setAttribute(){}, addEventListener(){}, querySelector: () => ({})})}, fmtTok = String;" +
-    slice("function ctxLimit(series){", "/* ---------- memory ---------- */") + "\n({renderChart, ctxLimit});");
+  const { renderChart, ctxLimits, chartBuckets } = (0, eval)(
+    "const el = () => { const q = {}; return {dataset: {}, setAttribute(){}, addEventListener(){}, classList: {add(){}, remove(){}}, style: {},"
+    + " getBoundingClientRect: () => ({left: 0, width: 100}),"
+    + " querySelector: s => q[s] = q[s] || el()}; };"
+    + "const document = {createElement: el, getElementById: () => null}, fmtTok = String, shortModel = String, announce = () => {};"
+    + "const esc = s => String(s).replace(/&/g, '&amp;').replace(/\"/g, '&quot;').replace(/</g, '&lt;');" +
+    slice("function ctxLimits(series){", "/* ---------- memory ---------- */") + "\n({renderChart, ctxLimits, chartBuckets});");
   const series = [{context: 100, cache_read: 60, cache_creation: 30, input: 10, output: 5, entry: 7},
                   {context: 50, cache_read: 50, cache_creation: 0, input: 0, output: 1, entry: 9, compaction: true}];
   let jumped = null;
   const w = renderChart(series, i => { jumped = i; });
-  eq("one hit target per request", (w.innerHTML.match(/class="cbar"/g) || []).length, 2);
+  const plot = w.querySelector(".cplot");
+  eq("one hit target per request below the cap", (w.innerHTML.match(/class="cbar/g) || []).length, 2);
+  eq("the chart is one Tab stop", (w.innerHTML.match(/tabindex=/g) || []).length, 1);
   eq("one area, drawn once", (w.innerHTML.match(/class="carea"/g) || []).length, 1);
   eq("a tick per compaction", (w.innerHTML.match(/class="ccomp"/g) || []).length, 1);
-  eq("the limit is labelled", w.innerHTML.includes("200k limit"), true);
-  w.onclick({ target: { closest: () => ({ dataset: { i: "1" } }) }, preventDefault() {} });
+  eq("an estimated limit says so", w.innerHTML.includes("≈200k limit (estimated from a default)"), true);
+  eq("text summary: peak, compactions, now", /Peak 100 of ≈200k \(0%\) at request 1 of 2 · 1 compaction, at request 2 · now 50/.test(w.innerHTML), true);
+  plot.onclick({ target: { closest: () => ({ dataset: { k: "1" } }) }, preventDefault() {} });
   eq("click jumps to the request's first timeline row", jumped, 9);
-  eq("limit: 200k by default", ctxLimit([{context: 150000}]), 200000);
-  eq("limit: 1M past 200k", ctxLimit([{context: 250000}]), 1000000);
-  eq("limit: 1M for a [1m] model", ctxLimit([{context: 10, model: "claude-opus-5-5[1m]"}]), 1000000);
+  jumped = null;
+  plot.onkeydown({ key: "Home", preventDefault() {} });
+  plot.onkeydown({ key: "Enter", preventDefault() {} });
+  eq("Home then Enter jumps to the first point", jumped, 7);
+
+  // limits: per request, from its own model
+  const L = s => ctxLimits(s).map(l => l.lim + "/" + l.est);
+  eq("limit: 200k from the model name", L([{context: 150000, model: "m"}]).join(), "200000/the model name");
+  eq("limit: 1M past 200k, from the peak", L([{context: 250000, model: "m"}]).join(), "1000000/the peak");
+  eq("limit: 1M for a [1m] model", L([{context: 10, model: "claude-opus-5-5[1m]"}]).join(), "1000000/the model name");
+  eq("limit: reported size wins, not estimated", L([{context: 10, model: "m", context_window: 1000000}]).join(), "1000000/");
+  eq("limit: each model its own", L([{context: 150000, model: "a"}, {context: 250000, model: "b"}, {context: 100, model: "a"}]).join(),
+     "200000/the model name,1000000/the peak,200000/the model name");
+  eq("limit: <synthetic> and missing inherit the model before",
+     ctxLimits([{context: 1, model: "a"}, {context: 1, model: "<synthetic>"}, {context: 1}]).map(l => l.model).join(), "a,a,a");
+
+  // bucketing: the cap holds, peaks and compactions survive
+  const big = Array.from({length: 5000}, (_, i) => ({context: 1000 + (i * 7919) % 50000, model: i < 3000 ? "a" : "b"}));
+  big[1234].context = 900000;                                   // the global peak
+  for(const i of [100, 2001, 2002, 4999]) big[i].compaction = true;
+  const lims = ctxLimits(big), Bk = chartBuckets(big, lims, 400);
+  eq("buckets: at most the cap", Bk.length <= 400, true);
+  eq("buckets: cover every request once", Bk.every((b, j) => b.from === (j ? Bk[j - 1].to + 1 : 0)) && Bk[Bk.length - 1].to === 4999, true);
+  eq("buckets: the global peak is drawn", Bk.some(b => b.i === 1234), true);
+  eq("buckets: each one draws its own peak", Bk.every(b => big.slice(b.from, b.to + 1).every(p => p.context <= big[b.i].context)), true);
+  eq("buckets: every compaction starts one", Bk.filter(b => b.compaction).map(b => b.from).join(), "100,2001,2002,4999");
+  eq("buckets: a model change starts one", Bk.some(b => b.from === 3000), true);
+  eq("buckets: one per request under the cap", chartBuckets(series, ctxLimits(series)).length, 2);
+  const wb = renderChart(big, () => {});
+  eq("a long session draws at most 400 points", (wb.innerHTML.match(/class="cbar/g) || []).length <= 400, true);
+  eq("a bucket says how many requests it covers", /requests \d+–\d+ \(\d+ requests\), peak at/.test(wb.innerHTML), true);
+  eq("two models: a step limit line, both limits labelled", wb.innerHTML.includes("≈1M / ≈200k limit (estimated from the peak and the model name)"), true);
   // the drawn area is --bar at full opacity, so the bar/bg contrast check above covers what is on screen
   report("chart area: --bar fill, no opacity", /\.carea \{ fill:var\(--bar\); \}/.test(html)
          && !/\.carea[^}]*opacity/.test(html));
@@ -800,6 +898,7 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
 
     // Allow once only reaches the tab that runs that very session
     const TFS = (0, eval)("(() => { const normPath = p => String(p || ''); let TM = {terms: new Map()};"
+      + slice("// a terminal running Claude Code: the only kind", "function tabWaiting")
       + slice("/* The Ember tab running a session.", "function sessTitle")
       + "; return {termForSession, setTabs: l => { TM = {terms: new Map(l.map(t => [t.id, t]))}; }}; })()");
     const tab = (id, sid, extra) => Object.assign({id, sid, cwd: "/p", kind: "claude", dead: false}, extra || {});
@@ -814,6 +913,8 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
     eq("two unknown tabs in that folder: no guess", TFS.termForSession("S2", "/p"), null);
     TFS.setTabs([tab("a", "S1", {dead: true}), tab("s", null, {kind: "shell"})]);
     eq("dead tabs and shells never count", TFS.termForSession("S1", "/p"), null);
+    TFS.setTabs([tab("x", null, {kind: "codex"}), tab("y", null, {kind: "pi"})]);
+    eq("Codex and Pi terminals are never a Claude session's tab (no digit typed into them)", TFS.termForSession("S2", "/p"), null);
 
     const { gdStep } = (0, eval)(slice("// the next commentable line (hunk headers skipped)", "const gdFirstLine") + ";({gdStep})");
     const L = [{t: "@"}, {t: " "}, {t: "+"}, {t: "@"}, {t: "-"}, {t: " "}];

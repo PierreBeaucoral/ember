@@ -43,12 +43,14 @@ git clone https://github.com/PierreBeaucoral/ember.git && cd ember && python3 se
 ```
 
 <p align="center">
-  <img src="docs/assets/layout.svg" alt="Ember's Workspace layout: top bar with search and usage; sidebar of projects and chats; the conversation with folded turn summaries above a docked terminal; an inspector on the right with Plan, Usage, Output, Files and Config tabs, showing the plan checklist" width="100%">
+  <img src="docs/assets/layout.svg" alt="Ember's Workspace layout: a dark rail with Home, the task screens, search, Layout and Settings; sidebar of projects and chats; the conversation with folded turn summaries above a docked terminal; an inspector on the right with Plan, Usage, Output, Files and Config tabs, showing the plan checklist; a status bar with the connection and the 5-hour usage meter" width="100%">
 </p>
 
-**Layouts.** A top bar sits on every screen: the Ember logo (back to Home), where you are
-(project / conversation), a search field that opens the ⌘K palette, a compact 5-hour usage
-meter and the **Layout** menu. The Layout menu has three:
+**Layouts.** A dark **rail** sits on the left of every screen: **E** (back to Home), a task's
+five screens (Conversation, Code review, Output review, Agent activity, Project graph), then
+search (the ⌘K palette), **Layout** and **Settings** (theme, add-ons, alerts, account, help,
+quit). The 5-hour usage meter is in the status bar at the bottom. The Layout menu has Home,
+Tasks and these:
 
 - **Home**, where Ember opens unless a conversation is live: continue where you left off
   (Claude's last words, plan progress), recent chats across projects, start a new chat in a
@@ -82,6 +84,116 @@ and compacted, how many tokens each session burned — and lets you jump straigh
 into any session in an embedded terminal.
 
 ## Features
+
+**Tasks, with any agent** (Layout → Tasks, or **＋ New task** on Home)
+- A task is a brief and the folder it happens in, a plain folder or a Git repository, and
+  the agent sessions that work on it. Start it with **Claude Code** or **Codex** (OpenCode and
+  Pi are optional add-ons); Ember works with whichever one you have.
+- **A group chat with roles**: a **lead** (Claude Code by default) talks with you; **implementers**
+  (any model: z.ai GLM, Gemini, local models through OpenCode, or Codex…) get only the lead's brief and
+  report back in a short summary; a **reviewer** (Codex by default) gets the brief and the diff. Pick
+  any agent and model for each role in the **Team** column, plus a test command the lead may run.
+  A message without `@` goes to the lead; type `@` to pick who answers (`@lead`, `@reviewer`, `@glm`,
+  `@gemini`, `@local`, `@claude:opus`…); several answer in turn, each reading the one before; a message
+  sent while a turn runs waits for it. Gemini, z.ai and other providers appear once connected in
+  OpenCode (`opencode auth login`; the Z.AI Coding Plan is supported, the Gemini student plan is not:
+  Google ended its use in coding tools in June 2026, use an AI Studio API key).
+- The **left rail** switches between a task's five screens:
+  - **Conversation**: the task sidebar (project, tasks, the task's agents with model and status,
+    branch or worktree, Terminal, Plan, Usage, Files, Config), the messages, coordination rows
+    (checks, verdicts, comments, accepted outputs, handoffs), a change card, and a composer
+    docked at the bottom (attach a file with the paperclip, `@` an agent, To: who answers).
+  - **Code review**: the Git diff, or for a plain folder what changed since the task started,
+    beside the conversation. Comment on a line: the thread is stored, can be answered and
+    resolved, and shows which revision addressed it. **Approve** or **Request changes**
+    (your comments go to the agent that wrote the revision).
+  - **Output review**: a figure, PDF or deck page by page, with pins, Before / Now / Difference,
+    Versions (the task start and each run's copy), **Request update** and **Accept output**.
+    Decks show as slides when the optional LibreOffice add-on is installed, as text otherwise.
+  - **Agent activity**: what each run did: the exact prompt Ember sent, the folder, attached
+    context, tool calls with their times, checks and the result. **Export log** saves it all.
+  - **Project graph**: the folder's files and their links (imports, tests, scripts and the
+    figures they produce, documents), for the whole project, this task or each agent's reads,
+    edits and tests. Select a file to see its relationships and **Ask about selection**.
+    When the project has a graphify graph (`graphify-out/graph.html`), a **graphify** tab shows
+    it: functions, classes and concepts by community, as of its last `/graphify` run (its age
+    and **Rebuild with /graphify** above it). Ember's own tabs are live and file by file.
+- **Codex** runs through its own App Server (the CLI, or the one inside the ChatGPT app):
+  replies stream in, approvals wait for you, a task resumes after a restart. Its sign-in
+  stays with Codex.
+- **Hand over** to the other agent: Ember drafts the brief, where things stand, plan progress,
+  changed files, open figure comments and recent checks; you edit it, and the first session
+  stays one click away.
+- **Usage** shows Claude Code's and Codex's limits side by side.
+
+**Pick the agent and the model, from wherever you work** (＋ New chat → Agent, or ⌘K "New chats: agent and model")
+- One choice for every new chat: **Claude Code** in a terminal, **Codex** or **OpenCode** as a
+  chat in the Session pane, **Codex's own terminal UI** (`+ codex`), or **Pi**. The model list
+  follows the agent: Claude's models; the Codex models your account offers; every model
+  OpenCode's config offers; and for Codex and OpenCode, the **LM Studio and Ollama models
+  downloaded on this computer**. A project's **+ chat** and New task use the same choice;
+  **+ chat** first lists that agent's models, so you can switch model as you start.
+- A Codex or OpenCode chat opens **in the Session pane of All panes or the Workspace**, not in
+  another view: replies stream in, approvals and Stop are there, Review changes opens as a
+  drawer. It is listed under its project in the sidebar (marked Codex / OpenCode); click a
+  Claude session and the pane shows Claude's timeline again. Nothing is created until your
+  first message. Claude's full timeline (thinking, diffs, subagents, context chart) stays
+  Claude's: Codex and OpenCode chats show messages, tool lines and approvals.
+- Codex and OpenCode are told about the Viz pane, the Plan and figure comments, as Claude is.
+  For Codex this is added after your own `developer_instructions`, and the Viz folder is added
+  to your writable roots: neither is replaced.
+- **Local models**: Ember gives its own OpenCode your downloaded LM Studio / Ollama models
+  (through `OPENCODE_CONFIG_CONTENT`; your `opencode.json` is never written, and a provider you
+  configured keeps its address). When LM Studio's server is off, the model list offers
+  **Start LM Studio's server**. Codex runs local models through `--oss`, but its local mode is
+  made for gpt-oss models: others (gemma, qwen) may answer with stray tokens, and the list
+  says so. Local models are free and private, and much slower: a one-line edit with
+  gemma-4-12b took 396 s (about 6½ minutes, the model's load included) here.
+
+**Talk to any agent, councils, and agents that launch agents** (a task's **To:** chip)
+- **To:** opens **Send to**: tick Claude Code, Codex and/or OpenCode, pick each one's model,
+  and choose **Can edit files** or read-only. Or type `@claude`, `@codex`, `@opencode`,
+  `@local` (OpenCode with a model on this computer), `@council` or `@codex:<model>` in one
+  message. Asking the same agent and model again continues its session.
+- Each answer is a card: agent · model · local or hosted · read-only or can edit · asked by
+  you or by an agent. Stop, approvals and **Send on…** (pass the answer to another agent) are
+  on the card.
+- Unfold a card's Activity to see the exact prompt sent, the context Ember attached, the
+  folder, the tool calls and files the agent reported, and usage. What the agent does not
+  provide reads "not reported": Codex and OpenCode give no usage here, for example.
+- **Council**: one question to 2–4 agents or models at once, always read-only from the page.
+  Their answers sit side by side as A1, A2…; when all have ended, a chair (pick it in Send to;
+  the first member by default) writes Agreement, Disagreement and Open questions, and each
+  [A1] in it links to that answer.
+- **Review loop** (Git repositories only): the first agent edits, Ember records the exact
+  revision, the second reviews that diff read-only and ends with `VERDICT: approve` or
+  `VERDICT: changes`. One change goes back to the writer, then Ember runs your check command
+  (say `pytest -q`). A revision chip opens Review changes on that revision; ⛶ fills the window.
+- "Reported" is what an agent says it did. "Ember verified" is a check Ember ran itself, with
+  its exit code and output. **Compare runs** (tick 2 or 3 cards) puts findings, files, time,
+  usage and both kinds of checks side by side.
+- **Pause** holds relays, a council's chair and a loop's next step until you resume.
+- Claude Code and Codex, in a terminal Ember opened or a run you started, can launch other
+  agents through Ember's tools (`list_agents`, `start_run`, `run_result`). Those runs appear
+  in the thread marked "asked by"; a terminal's go to a task for its folder. OpenCode can be
+  launched, but cannot launch.
+- In the task sidebar, an agent's row (▸ and a count) opens its sub-agents: the runs it asked
+  for (a click shows the card) and, for Claude Code, the subagents its sessions started, with
+  the task Claude gave each and whether it is running (a click opens its transcript).
+- Limits: at most 3 runs started by agents at once, and one level deep (a run an agent started
+  cannot start another). An agent's request to **edit** waits on its card until you press
+  **Allow**; read-only requests start at once.
+- Headless Claude (the runs above) gets Read, Grep and Glob; when it can edit, also Edit, Write
+  and a shell (Bash: tests, builds, git status), minus `git push`, `git reset --hard`, `rm -rf` and
+  `sudo`. Read-only runs (council, chair, reviewer) never have a shell, whatever your allow rules
+  say. None of your MCP connectors.
+  It cannot ask you anything, so a tool it was refused shows as a failed step.
+- **Ask agents…** in the figure/PDF review bar and the document preview puts the file and its
+  open comments into the task's message box, addressed to `@council`; change that before you
+  send if you like.
+- The thread is kept per task in the app folder (`threads/<task>.jsonl`). Live runs are held
+  in memory: after Ember restarts, the thread is still there but old runs can no longer be
+  stopped, allowed or continued.
 
 **Session inspection**
 - Every project and session under `~/.claude/projects/`, with real working-directory
@@ -175,7 +287,7 @@ into any session in an embedded terminal.
 
 **Token usage**
 - The **Usage** pane leads with one sentence ("11% of your 5-hour limit") over its bar and
-  reset time; the top bar carries a compact copy of that meter
+  reset time; the status bar carries a compact copy of that meter
 - Current 5-hour block with reset countdown, output tokens today and over 7 days,
   an hourly sparkline, and a by-model breakdown
 - **History**: a 30 / 90 / 180-day calendar heatmap of output tokens per day, with the
@@ -217,7 +329,7 @@ into any session in an embedded terminal.
   `CLAUDE_DEVTOOLS_URL`, so a session can tell it's running inside the dashboard
 
 **Keyboard and navigation**
-- **⌘K command palette** (Ctrl+K off macOS; also the search field in the top bar): opened
+- **⌘K command palette** (Ctrl+K off macOS; also the search icon in the rail): opened
   empty, it suggests the next move (Resume, New chat, Jump to the next error, Go to Home),
   then your recent chats across projects, then everything else. `@` sessions, `#` full-text
   search, `/` files, `>` commands. ⌘P jumps to a session; `?` lists every shortcut
@@ -304,7 +416,7 @@ into any session in an embedded terminal.
 **Account profiles**
 - Claude Code keeps one account per config folder: `~/.claude`, or any other through
   `CLAUDE_CONFIG_DIR`. Ember lists `~/.claude` and every `~/.claude-<name>` folder, with
-  the account's e-mail, under **Account** at the bottom of the sidebar (shown once there
+  the account's e-mail, under **Settings → Account** in the rail (shown once there
   are two)
 - Switching shows that profile's chats, usage, config and plans, and new terminals start
   with `CLAUDE_CONFIG_DIR` pointing at it; terminals already open keep their account.
@@ -316,7 +428,7 @@ into any session in an embedded terminal.
   them either), and the retrospective runs only where `/improve` is installed
 
 **Notifications (Alerts)**
-- Off by default. Turned on with **Alerts** at the bottom of the sidebar, Ember tells you through your OS when a session **waits for
+- Off by default. Turned on with **Settings → Alerts** in the rail, Ember tells you through your OS when a session **waits for
   your permission** or **Claude finishes its turn**, but only while Ember is in the
   background, and at most once per session every 15 seconds
 - Works in the browser (it asks for permission once) and in the macOS app (native
@@ -355,6 +467,14 @@ into any session in an embedded terminal.
 - Images preview scaled to fit the pane (click to expand them full-size)
 - A Files pane that follows the selected project, previews files, copies paths, opens a
   shell in any folder, or points the Output watcher at it
+- **Word, PowerPoint and Excel files as text** (with the MarkItDown add-on): click a
+  `.docx`, `.pptx` or `.xlsx` in the Files pane, or **Preview as text** on one in Review
+  changes, to read its text and tables before an agent does. **Add to the task message**
+  types it into the open task's message box; **Hand over with this** opens the handoff
+  draft to the other agent with it at the end. Either way it carries the file's path and
+  sha256, so the next agent knows which revision it got, and you edit and send it
+  yourself. With no task open, the text is copied. A new Claude Code session takes only
+  the first 16,000 characters of its prompt: Ember warns when the text is longer
 - It also follows the **active terminal tab**: switch between two Claude sessions and
   the explorer jumps to that session's project root — or back to wherever you had
   browsed to in it
@@ -380,18 +500,19 @@ into any session in an embedded terminal.
   example one Claude just wrote)
 
 **Themes**
-- **Theme** at the bottom of the sidebar switches the whole app, terminal included: Ember
+- **Settings → Theme…** (the bottom of the left rail) switches the whole app, terminal included: Ember
   Dark (default), Ember Light, GitHub Dark and GitHub Light lead the menu; Solarized Dark /
   Light, Dracula, Monokai, Tomorrow Night and Cobalt — the editor themes RStudio users
   know — are under **More themes**. The choice is remembered per browser
-- The chrome uses words, not emoji: Add-ons, Theme, Alerts, Quit, Export, Context
+- The chrome uses words, not emoji: Add-ons, Theme, Alerts, Quit, Export, Context. The type
+  is Instrument Sans with IBM Plex Mono for code, both bundled (SIL Open Font License)
 - Claude Code picks its own colours: with a light theme here, run `/theme light` there
 
 ## Optional add-ons
 
 The dashboard runs on its own, but two features use Claude Code add-ons:
 **graphify** (knowledge graphs in the Output pane) and **/improve** (the end-of-session
-retrospective). **Add-ons**, at the bottom of the sidebar, opens a pane that shows which add-ons from
+retrospective). **Add-ons** (Settings at the bottom of the left rail, or the sidebar's More…) opens a pane that shows which add-ons from
 [`addons.json`](addons.json) are installed, with a tickbox for each missing one.
 It also opens by itself at launch while something is missing; tick
 **Don't show at launch** to stop that until the list of missing add-ons changes.
@@ -434,7 +555,12 @@ It also opens by itself at launch while something is missing; tick
   Excel, PowerPoint), **Playwright MCP** (Claude drives a browser, e.g. to check a report
   it built), **Context7 MCP** (current library docs; hosted, no key needed),
   **taste-skill** and **hallmark** (design skills, installed with `npx skills add … -g`),
-  **Obsidian skills** and **caveman** (terse replies). The two MCP servers are added at
+  **Obsidian skills** and **caveman** (terse replies), and **MarkItDown** (Microsoft, MIT:
+  the document preview above; installed with `uv` into its own environment in Ember's
+  data folder, `…/claude-devtools/markitdown`, never into `~/.claude` or Ember's Python), and
+  **LibreOffice** (decks as slides in Output review: Ember converts a .pptx/.ppt/.odp to PDF
+  with `soffice --headless`, cached in its data folder; `brew install --cask libreoffice` on
+  macOS, apt/dnf on Linux, winget on Windows). The two MCP servers are added at
   user scope with `claude mcp add --scope user`. Missing add-ons that the app uses, or that
   are marked `"default": true` (taste-skill, hallmark, Obsidian), start ticked. caveman never
   does, and carries a "recommended only for coding" pill (`"badge"`): once installed it
@@ -443,6 +569,16 @@ It also opens by itself at launch while something is missing; tick
   that file
 - Without `/improve` installed, the retrospective simply doesn't run; without graphify,
   the graph prompt offers to set it up instead of launching an unknown command
+
+**Pi, an optional terminal agent.** When [Pi](https://github.com/badlogic/pi-mono)
+(`npm i -g @mariozechner/pi-coding-agent`, binary `pi`) is installed, the terminal bar gets
+**+ pi** (pick a folder), the command palette gets **New Pi terminal…**, and the New task
+dialog offers **Pi (terminal)**, which opens Pi in the task folder with the brief as its
+first message. Ember finds it with `PI_BIN`, then the login-shell PATH; when it is absent
+none of this shows. Pi keeps its own provider credentials and sessions in `~/.pi/agent`:
+Ember never reads them, and a Pi task is not linked to a session (no history or controls in
+the Task view yet). `GET /api/agents` reports which agents (claude, codex, opencode, pi) are
+installed, as `{"agents": {name: {"found": bool, "path": str|null}}}`.
 
 ## Install and run
 
@@ -599,8 +735,8 @@ All of it lives under **? Help** (bottom right) and in the ⌘K palette.
 | Action | How |
 |---|---|
 | Get help as a beginner | **? Help** in the status bar: tour, practice project, simple mode, glossary |
-| Go back to the start page | The Ember logo in the top bar opens **Home** |
-| Switch layout | **Layout** in the top bar: Home, Workspace or All panes |
+| Go back to the start page | **E** at the top of the rail opens **Home** |
+| Switch layout | **Layout** in the rail: Home, Tasks, Workspace or All panes; the rail's icons switch a task's screens |
 | Hide or show the inspector | **Ctrl+0**, or **Hide** in its tab row |
 | Browse a project | Click it in the sidebar; sessions expand underneath |
 | Inspect a session | Click a session — the conversation, context chart and token totals load |
@@ -612,7 +748,7 @@ All of it lives under **? Help** (bottom right) and in the ⌘K palette.
 | Resume a session | Open it → **Resume in terminal** (or ⌘K → Resume) |
 | Show a figure from a session | Have it write into `$CLAUDE_DEVTOOLS_VIZ_DIR` |
 | Comment on a figure | Show it in the **Output** tab → **Comment** → click or drag, type, **Send to Claude** |
-| Change the theme | **Theme** at the bottom of the sidebar |
+| Change the theme | **Settings → Theme…** at the bottom of the rail |
 | Tick off a plan step | Click it in the **Plan** tab — the markdown file is updated |
 | Point the plan pane elsewhere | Use its file picker, or **＋ create `.claude/plan.md`** |
 | Read the last retrospective | **Retrospective** in the Plan header |
@@ -620,7 +756,7 @@ All of it lives under **? Help** (bottom right) and in the ⌘K palette.
 | Expand a preview | Click the preview itself (Esc restores) |
 | Maximize a pane | **⛶** in its header (click again to restore) |
 | Resize panes | Drag the splitters; sizes persist |
-| Quit | **Quit** at the bottom of the sidebar (or ⌘Q in the macOS app) |
+| Quit | **Settings → Quit Ember** at the bottom of the rail (or ⌘Q in the macOS app) |
 | Use the browser instead of the app window | ⌘K → **Desktop app: open the browser at launch** (or **Open Ember in your browser** once) |
 | Check for a new version | ⌘K → **Check for updates** |
 
@@ -688,6 +824,9 @@ The dashboard can spawn shells, so it is built to be safe on a shared machine:
 - File browsing is confined to `$HOME`, blocks path traversal and symlink escapes, and
   **refuses credential-shaped files** (`.env*`, `*secret*`, `*token*`, `id_rsa`,
   `*.pem`, `.netrc`, `hosts.yml`, …)
+- **Document previews** run MarkItDown as a separate process (its own environment, a
+  2-minute limit, no shell), on files under `$HOME` up to 50 MB, credential-shaped names
+  refused; the file's bytes go in on stdin and the text comes back escaped
 - HTML previews render in a **sandboxed iframe** with an opaque origin, and the server
   also sends them with a `sandbox` CSP, so a previewed file cannot reach the dashboard's
   API or your token even when opened directly
@@ -709,12 +848,18 @@ extra runtime dependencies. Legacy platform asset filenames are intentional.
 
 ```bash
 python3 -m pytest tests/ -q      # server suite (also run by CI on macOS, Linux, Windows)
+# the page in Chromium and WebKit, against fake claude/codex/opencode/pi (CI runs it on Linux)
+python3 -m pip install -r tests/requirements-browser.txt && python3 -m playwright install chromium webkit
+EMBER_BROWSERS=chromium,webkit python3 -m pytest -q tests/test_browser*.py
 ```
 
 They cover the transcript-parsing invariants (usage dedup by request ID, tool pairing,
 patch rendering, sidechains, compaction detection), 5-hour block grouping, path-safety
 guards, the secret deny-list, the HTTP auth/CSRF/Host layer, and the Windows backend
-helpers.
+helpers. Runs, councils, the review loop and their limits are in `tests/test_runs.py`;
+headless Claude's flags and stream parsing in `tests/test_claude_client.py`; Ember's MCP
+server in `tests/test_ember_mcp.py`; the team thread in the browser in
+`tests/test_browser_team.py`.
 
 **Releases.** Push a tag `vX.Y.Z` (after setting `VERSION` in `server.py` and
 `CITATION.cff`): [the release workflow](.github/workflows/release.yml) builds the three
@@ -732,7 +877,7 @@ same without publishing (a dry run; the files stay as artifacts).
 | `native/window.py` | Windows / Linux window (pywebview); frozen into `Ember.exe` / `Ember` with the server and the tees by `packaging/pyinstaller/build.py` |
 | `tools/smoke_app.py` | Smoke test of a built app (server, page, tees, window), run by the release workflow |
 | `launchers/`, `packaging/` | Per-platform launchers and app builders |
-| `vendor/` | xterm.js 5.5.0 + fit addon and KaTeX 0.16.11 with its woff2 fonts (both MIT), and pdf.js 3.11.174 (Apache-2.0, `pdfjs-LICENSE.txt`; loaded only when a PDF is opened for comments), vendored for offline use |
+| `vendor/` | xterm.js 5.5.0 + fit addon and KaTeX 0.16.11 with its woff2 fonts (both MIT), and pdf.js 6.5.438 (Apache-2.0, `pdfjs-LICENSE.txt`, with its JBIG2 and JPEG 2000 decoders; loaded only when a PDF is opened for comments), vendored for offline use; versions and checksums in `vendor/VERSIONS.md` |
 | `tests/` | `pytest tests/` for the server; `node tests/test_frontend.js` for the UI |
 
 ## Prior art

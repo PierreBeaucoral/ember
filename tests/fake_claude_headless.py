@@ -1,0 +1,102 @@
+"""A stand-in for `claude -p --output-format stream-json --verbose` (Claude Code 2.1.332 shapes).
+
+Reads the prompt from stdin, appends {"argv", "flags", "stdin", "cwd"} as one JSON
+line to $HOME/claude-headless-ran.json, then prints stream-json lines: hook noise,
+system/init, a streamed text delta, the assistant text and a result with usage.
+The prompt steers it:
+    "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
+    "slow"      sleeps 30 s between lines (for Stop)
+    "VERDICT"   the text ends with "VERDICT: changes\\nPlease rename x to count."
+    "malformed" garbage, a JSON list and an unknown type among the lines
+    "crash"     writes to stderr and exits 3 without a result line
+"""
+import json
+import os
+import sys
+import time
+import uuid
+
+VARIADIC = {"--allowedTools", "--disallowedTools", "--mcp-config", "--tools"}
+BOOLEAN = {"-p", "--print", "--verbose", "--include-partial-messages", "--strict-mcp-config"}
+
+
+def parse(args):
+    """Flags as the real CLI reads them: variadic ones take values up to the next flag."""
+    flags, i = {}, 0
+    while i < len(args):
+        a = args[i]
+        if a in BOOLEAN:
+            flags[a] = True
+            i += 1
+        elif a in VARIADIC:
+            j = i + 1
+            while j < len(args) and not args[j].startswith("-"):
+                j += 1
+            flags[a] = args[i + 1:j]
+            i = j
+        elif a.startswith("-"):
+            flags[a] = args[i + 1]
+            i += 2
+        else:
+            sys.exit(f"fake claude: unexpected positional {a!r}")
+    return flags
+
+
+def main():
+    flags = parse(sys.argv[1:])
+    prompt = sys.stdin.read()
+    with open(os.path.join(os.environ["HOME"], "claude-headless-ran.json"), "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:], "flags": flags, "stdin": prompt,
+                            "cwd": os.getcwd()}) + "\n")
+    sid = flags.get("--resume") or flags.get("--session-id") or str(uuid.uuid4())
+    model = {"haiku": "claude-haiku-5-5"}.get(flags.get("--model"), flags.get("--model") or "claude-fake-1")
+    slow = "slow" in prompt
+
+    def out(msg):
+        sys.stdout.write((msg if isinstance(msg, str) else json.dumps(msg)) + "\n")
+        sys.stdout.flush()
+        if slow:
+            time.sleep(30)
+
+    out({"type": "system", "subtype": "hook_started", "hook_event": "SessionStart", "hook_id": "h1",
+         "hook_name": "SessionStart:startup", "session_id": sid, "uuid": "u0"})
+    out({"type": "system", "subtype": "init", "session_id": sid, "model": model, "cwd": os.getcwd(),
+         "tools": (flags.get("--tools") or ["Read"])[0].split(","),
+         "permissionMode": flags.get("--permission-mode", "default"), "uuid": "u1"})
+    if "crash" in prompt:
+        sys.stderr.write("fake claude: something broke\n")
+        sys.exit(3)
+    if "malformed" in prompt:
+        out("not json {")
+        out("[1, 2]")
+        out({"type": "mystery", "x": 1})
+        out({"type": "assistant", "message": {"content": "not a list"}})
+    if "read" in prompt:
+        out({"type": "assistant", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
+            {"type": "thinking", "thinking": "", "signature": "x"},
+            {"type": "tool_use", "id": "toolu_1", "name": "Read",
+             "input": {"file_path": os.path.join(os.getcwd(), "note.txt")}}]}})
+        out({"type": "user", "session_id": sid, "message": {"content": [
+            {"tool_use_id": "toolu_1", "type": "tool_result", "content": "1\thello file contents\n"}]}})
+        out({"type": "assistant", "session_id": sid, "message": {"content": [
+            {"type": "tool_use", "id": "toolu_2", "name": "Bash",
+             "input": {"command": "touch made.txt", "description": "Create made.txt"}}]}})
+        out({"type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_2"})
+        out({"type": "user", "session_id": sid, "message": {"content": [
+            {"tool_use_id": "toolu_2", "type": "tool_result", "is_error": True,
+             "content": [{"type": "text", "text": "Permission to use Bash has been denied."}]}]}})
+    text = "echo: " + prompt.strip()
+    if "VERDICT" in prompt:
+        text += "\nVERDICT: changes\nPlease rename x to count."
+    if "--include-partial-messages" in flags:
+        out({"type": "stream_event", "session_id": sid, "event": {
+            "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text[:6]}}})
+    out({"type": "assistant", "session_id": sid, "message": {"content": [{"type": "text", "text": text}]}})
+    out({"type": "rate_limit_event", "rate_limit_info": {}, "session_id": sid})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": text, "duration_ms": 1234,
+         "num_turns": 1, "session_id": sid, "permission_denials": [], "total_cost_usd": 0.01,
+         "usage": {"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": 0}})
+
+
+if __name__ == "__main__":
+    main()

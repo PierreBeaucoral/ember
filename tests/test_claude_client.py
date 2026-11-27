@@ -1,0 +1,168 @@
+"""Contract tests for claude_client.Runs against tests/fake_claude_headless.py.
+
+Run:  python3 -m pytest -q tests/test_claude_client.py
+The real binary is never run here: it would use the person's Claude account.
+"""
+import importlib.util
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("claude_client", HERE.parent / "claude_client.py")
+cc = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(cc)
+
+
+@pytest.fixture
+def runs(tmp_path):
+    r = cc.Runs([sys.executable, str(HERE / "fake_claude_headless.py")],
+                env=dict(os.environ, HOME=str(tmp_path)))
+    yield r
+    r.close()
+
+
+def wait_for(r, method, run=None, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        for e in r.events_since(0, run=run, wait=0.2)["events"]:
+            if e["method"] == method:
+                return e
+    raise AssertionError("no " + method)
+
+
+def ran(tmp_path):
+    return [json.loads(line) for line in (tmp_path / "claude-headless-ran.json").read_text().splitlines()]
+
+
+def methods(r, run):
+    return [e["method"] for e in r.events_since(0, run=run)["events"]]
+
+
+def test_a_run_streams_and_finishes(runs, tmp_path):
+    r = runs.start(str(tmp_path), "hello there", model="haiku")
+    assert len(r["id"]) == 8 and len(r["session"]) == 36
+    done = wait_for(runs, "claude/done", r["id"])
+    assert done["params"]["result"] == "echo: hello there" and done["params"]["is_error"] is False
+    assert methods(runs, r["id"]) == ["claude/started", "claude/delta", "claude/text", "claude/done"]
+    st = runs.state(r["id"])
+    assert st["status"] == "done" and st["result"] == "echo: hello there"
+    assert st["usage"]["output_tokens"] == 5 and st["duration_ms"] == 1234 and st["error"] is None
+    assert st["model"] == "claude-haiku-5-5"              # the real model, from system/init
+    assert (st["session"], st["cwd"], st["mode"]) == (r["session"], str(tmp_path), "read")
+    call = ran(tmp_path)[0]
+    assert call["stdin"] == "hello there"                 # the prompt goes on stdin, not argv
+    assert call["flags"]["--session-id"] == r["session"] and call["flags"]["--model"] == "haiku"
+    assert call["flags"]["--output-format"] == "stream-json" and call["flags"]["--verbose"]
+    assert "hello there" not in call["argv"]
+
+
+def test_read_and_edit_modes_pass_their_tools(runs, tmp_path):
+    a = runs.start(str(tmp_path), "one")
+    wait_for(runs, "claude/done", a["id"])
+    b = runs.start(str(tmp_path), "two", mode="edit")
+    wait_for(runs, "claude/done", b["id"])
+    read, edit = (c["flags"] for c in ran(tmp_path))
+    assert read["--allowedTools"] == ["Read", "Grep", "Glob", "LS"]
+    assert read["--tools"] == ["Read,Grep,Glob,LS"]                     # no Bash: no allow rule can widen it
+    assert edit["--allowedTools"] == ["Read", "Grep", "Glob", "LS", "Edit", "Write", "MultiEdit", "Bash"]
+    assert edit["--tools"] == ["Read,Grep,Glob,LS,Edit,Write,MultiEdit,Bash"]   # a shell in edit runs only
+    assert "Bash(git push:*)" in edit["--disallowedTools"] and "--disallowedTools" not in read
+    for f in (read, edit):                                # never a prompt nobody can answer
+        assert f["--permission-mode"] == "dontAsk" and f["--permission-prompts"] == "none"
+        assert f["--strict-mcp-config"]                   # none of the person's connectors
+    with pytest.raises(ValueError):
+        runs.start(str(tmp_path), "x", mode="yolo")
+
+
+def test_system_and_mcp_config_are_passed(runs, tmp_path):
+    cfg = tmp_path / "mcp.json"
+    cfg.write_text("{}")
+    r = runs.start(str(tmp_path), "hi", system="Be Ember's reviewer.\nTwo lines.", mcp_config=str(cfg))
+    wait_for(runs, "claude/done", r["id"])
+    f = ran(tmp_path)[0]["flags"]
+    assert f["--append-system-prompt"] == "Be Ember's reviewer.\nTwo lines."
+    assert f["--mcp-config"] == [str(cfg)]                # the variadic flag took only the path
+
+
+def test_resume_passes_the_session(runs, tmp_path):
+    sid = "11111111-2222-4333-8444-555555555555"
+    r = runs.start(str(tmp_path), "continue", resume=sid)
+    assert r["session"] == sid
+    wait_for(runs, "claude/done", r["id"])
+    f = ran(tmp_path)[0]["flags"]
+    assert f["--resume"] == sid and "--session-id" not in f
+
+
+def test_tools_and_a_refusal_surface_as_events(runs, tmp_path):
+    r = runs.start(str(tmp_path), "please read note.txt")
+    wait_for(runs, "claude/done", r["id"])
+    ev = runs.events_since(0, run=r["id"])["events"]
+    tools = [e["params"] for e in ev if e["method"] == "claude/tool"]
+    results = [e["params"] for e in ev if e["method"] == "claude/tool_result"]
+    assert [(t["id"], t["name"]) for t in tools] == [("toolu_1", "Read"), ("toolu_2", "Bash")]
+    assert tools[0]["brief"].endswith("note.txt") and tools[1]["brief"] == "touch made.txt"
+    assert results[0] == {"run": r["id"], "id": "toolu_1", "ok": True, "brief": "1 hello file contents"}
+    assert results[1]["ok"] is False and "denied" in results[1]["brief"]
+    texts = [e for e in ev if e["method"] == "claude/text"]
+    assert len(texts) == 1                                # thinking blocks are not text
+
+
+def test_verdict_text_reaches_the_result(runs, tmp_path):
+    r = runs.start(str(tmp_path), "review: VERDICT please")
+    wait_for(runs, "claude/done", r["id"])
+    assert runs.state(r["id"])["result"].endswith("VERDICT: changes\nPlease rename x to count.")
+
+
+def test_stop_ends_a_slow_run(runs, tmp_path):
+    r = runs.start(str(tmp_path), "slow one")
+    time.sleep(0.5)
+    assert runs.state(r["id"])["status"] == "running"
+    t0 = time.time()
+    assert runs.stop(r["id"]) is True and time.time() - t0 < 6
+    assert runs.state(r["id"])["status"] == "stopped"
+    wait_for(runs, "claude/stopped", r["id"])
+    time.sleep(0.5)                                       # the reader's EOF must not override it
+    assert "claude/exited" not in methods(runs, r["id"])
+    assert runs.state(r["id"])["status"] == "stopped"
+    assert runs.stop(r["id"]) is False
+
+
+def test_malformed_lines_are_skipped(runs, tmp_path):
+    r = runs.start(str(tmp_path), "malformed stuff")
+    done = wait_for(runs, "claude/done", r["id"])
+    assert done["params"]["result"] == "echo: malformed stuff"
+
+
+def test_an_exit_without_result_fails_the_run(runs, tmp_path):
+    r = runs.start(str(tmp_path), "crash now")
+    ex = wait_for(runs, "claude/exited", r["id"])
+    assert ex["params"]["code"] == 3 and "something broke" in ex["params"]["stderr_tail"]
+    st = runs.state(r["id"])
+    assert st["status"] == "failed" and "3" in st["error"]
+
+
+def test_events_since_filters_by_run_and_resets(runs, tmp_path):
+    a = runs.start(str(tmp_path), "first")
+    b = runs.start(str(tmp_path), "second")
+    wait_for(runs, "claude/done", a["id"])
+    wait_for(runs, "claude/done", b["id"])
+    assert {e["params"]["run"] for e in runs.events_since(0, run=a["id"])["events"]} == {a["id"]}
+    allev = runs.events_since(0)
+    assert {e["params"]["run"] for e in allev["events"]} == {a["id"], b["id"]} and not allev["reset"]
+    seq = allev["seq"]
+    assert runs.events_since(seq) == {"seq": seq, "reset": False, "events": []}
+    t0 = time.time()
+    runs.events_since(seq, wait=0.3)                      # waits when nothing is new
+    assert time.time() - t0 >= 0.25
+    small = cc.Runs(runs.binary)
+    small.events = type(runs.events)(maxlen=2)
+    for i in range(5):
+        small._event("claude/text", {"run": "r", "text": str(i)})
+    got = small.events_since(1)
+    assert got["reset"] is True and [e["seq"] for e in got["events"]] == [4, 5]
+    assert small.events_since(3)["reset"] is False

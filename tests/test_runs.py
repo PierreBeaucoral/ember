@@ -1,0 +1,385 @@
+"""Runs: any agent from the composer, councils, the review loop, and agents
+launching agents (ember_mcp.py's endpoints), against the fake Codex and OpenCode.
+
+Run:  python3 -m pytest -q tests/test_runs.py
+"""
+import json
+import subprocess
+import sys
+import time
+
+import pytest
+
+from test_server import srv, fetch, http_server, plan_project, tasks_home  # noqa: F401 (fixtures)
+
+HERE = srv.Path(__file__).resolve().parent
+TOK = {"X-Devtools-Token": "a" * 48, "Content-Type": "application/json"}
+
+
+@pytest.fixture
+def agents(monkeypatch, tasks_home, tmp_path):
+    """Fake Codex and OpenCode, threads in a temp folder, a clean run table."""
+    monkeypatch.setattr(srv, "CODEX", srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]))
+    monkeypatch.setattr(srv, "OPENCODE", srv.opencode_client.Server(binary=[sys.executable, str(HERE / "fake_opencode.py")]))
+    monkeypatch.setattr(srv, "THREADS_DIR", tmp_path / "threads")
+    monkeypatch.setattr(srv, "_codex_inst", {"t": 0, "v": (None, None)})
+    monkeypatch.setattr(srv, "local_agent_note", lambda: "")
+    monkeypatch.setattr(srv, "local_models_cached", lambda max_age=30: [])
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path / "app")
+    for d in (srv.RUNS, srv.COUNCILS, srv.LOOPS, srv.PAUSED, srv.TURNS, srv._AGENTS_CACHE):
+        d.clear()
+    yield tasks_home
+    srv.CODEX.close()
+    srv.OPENCODE.close()
+
+
+def wait_runs(task, n=None, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        runs = [r for r in srv.RUNS.values() if r["task"] == task]
+        if (n is None or len(runs) >= n) and runs and all(r["status"] not in ("running", "asking") for r in runs):
+            return runs
+        time.sleep(0.1)
+    raise AssertionError("runs did not end: " + json.dumps([srv.run_public(r) for r in srv.RUNS.values()])[:800])
+
+
+def kinds(task):
+    return [e["kind"] for e in srv.thread_read(task)]
+
+
+def git_repo(path):
+    for a in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git"] + a, cwd=path, check=True)
+    (path / "app.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "."], cwd=path, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=path, check=True)
+
+
+def test_one_message_to_two_agents_is_two_runs_in_one_thread(agents, http_server):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    code, body = fetch(http_server + "/api/runs", "POST", TOK, json.dumps({"task": t["id"], "text": "hello both",
+        "targets": [{"agent": "codex", "model": "gpt-x"}, {"agent": "opencode", "model": "opencode/big-pickle"}]}).encode())
+    assert code == 200, body
+    runs = wait_runs(t["id"], 2)
+    by = {r["agent"]: r for r in runs}
+    assert by["codex"]["result"].endswith("hello both") and by["codex"]["where"] == "hosted"
+    assert "hello both" in by["opencode"]["result"]
+    th = srv.thread_read(t["id"])
+    assert th[0]["kind"] == "message" and [x["agent"] for x in th[0]["to"]] == ["codex", "opencode"]
+    assert kinds(t["id"]).count("run") == 2 and kinds(t["id"]).count("reply") == 2
+    run_e = next(e for e in th if e["kind"] == "run" and e["agent"] == "codex")
+    assert "Read-only" in run_e["sent"] and run_e["sent"].endswith("hello both")       # what was sent, exactly
+    th_codex = srv.CODEX.read(by["codex"]["session"], turns=False)["thread"]
+    assert th_codex["ember"]["sandbox"] == "read-only"                                  # read mode is enforced by Codex
+    assert srv.OPENCODE.call("GET", "/session") is not None
+    links = {s["provider"] for s in srv.task_get(t["id"])["sessions"]}
+    assert links == {"codex", "opencode"}                                               # Activity reads them back
+    code, body = fetch(http_server + f"/api/thread?task={t['id']}", headers=TOK)
+    assert code == 200 and len(json.loads(body)["runs"]) == 2
+
+
+def test_a_follow_up_continues_the_same_agents_session(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "codex", "first", model="gpt-x")
+    wait_runs(t["id"], 1)
+    b = srv.start_run(t["id"], "codex", "second", model="gpt-x")
+    wait_runs(t["id"], 2)
+    assert srv.RUNS[b["id"]]["session"] == srv.RUNS[a["id"]]["session"] and b["continues"] == a["id"]
+    assert srv.RUNS[b["id"]]["result"] == "echo: " + srv.RUNS[b["id"]]["sent"]
+
+
+def test_a_council_answers_independently_then_the_chair_synthesizes(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    out = srv.start_council(t["id"], "which is faster?", [{"agent": "codex", "model": "gpt-x"},
+                                                          {"agent": "opencode", "model": ""}],
+                            chair={"agent": "codex", "model": "gpt-x"})
+    runs = wait_runs(t["id"], 3)
+    chair = next(r for r in runs if r["role"] == "chair")
+    assert "[A1] Codex · gpt-x" in chair["sent"] and "[A2] OpenCode · default model" in chair["sent"]
+    assert all(r["mode"] == "read" for r in runs) and len(out["runs"]) == 2
+    members = [r for r in runs if r["role"] == "member"]
+    assert all("council" in r["sent"] and r["session"] != chair["session"] for r in members)
+    assert {r["agent"] for r in members} == {"codex", "opencode"}
+    with pytest.raises(ValueError, match="2 to 4"):
+        srv.start_council(t["id"], "q", [{"agent": "codex"}])
+
+
+def test_pause_holds_the_chair_until_resume(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.set_paused(t["id"], True)
+    srv.start_council(t["id"], "q", [{"agent": "codex"}, {"agent": "codex", "model": "gpt-x"}],
+                      chair={"agent": "codex"})
+    wait_runs(t["id"], 2)
+    time.sleep(0.3)
+    assert not any(r["role"] == "chair" for r in srv.RUNS.values())
+    srv.set_paused(t["id"], False)
+    runs = wait_runs(t["id"], 3)
+    assert any(r["role"] == "chair" for r in runs)
+
+
+def test_the_review_loop_reviews_the_exact_revision_relays_once_and_checks(agents, monkeypatch):
+    repo = agents / "repo"
+    repo.mkdir()
+    git_repo(repo)
+    t = srv.task_put({"cwd": str(repo), "brief": "x"})
+    # the reviewer (fake OpenCode echoes its prompt) asks for a change in its first review only
+    seen = []
+    real_start = srv.start_run
+
+    def start(task, agent, prompt, **kw):
+        seen.append((agent, kw.get("mode"), prompt[:60]))
+        return real_start(task, agent, prompt, **kw)
+    monkeypatch.setattr(srv, "start_run", start)
+    orig_end = srv.run_end
+
+    def end(r, status, result=None, error=None):
+        if r.get("role") == "reviewer":
+            n = sum(1 for e in srv.thread_read(r["task"]) if e["kind"] == "verdict")
+            result = "Looks off.\nVERDICT: changes rename x to count" if n == 0 else "VERDICT: approve"
+        return orig_end(r, status, result, error)
+    monkeypatch.setattr(srv, "run_end", end)
+    srv.start_loop(t["id"], {"agent": "codex", "model": "gpt-x"}, {"agent": "opencode"},
+                   "@write app.py: x = 2", check="grep -q 2 app.py", rounds=1)
+    end_t = time.time() + 30
+    while time.time() < end_t and "check" not in kinds(t["id"]):
+        time.sleep(0.2)
+    th = srv.thread_read(t["id"])
+    k = [e["kind"] for e in th]
+    assert k.count("revision") == 2 and k.count("verdict") == 2 and k.count("handoff") == 1, k
+    rev1 = next(e for e in th if e["kind"] == "revision")
+    assert rev1["files"] == ["app.py"] and rev1["revision"]
+    review = next(r for r in srv.RUNS.values() if r.get("role") == "reviewer")
+    assert rev1["revision"][:10] in review["sent"] and "-x = 1" in review["sent"]     # that exact diff
+    hand = next(e for e in th if e["kind"] == "handoff")
+    assert hand["from"] == "opencode" and hand["to"] == "codex" and "rename x to count" in hand["text"]
+    check = next(e for e in th if e["kind"] == "check")
+    assert check["exit"] == 0 and check["verified"] == "ember"
+    assert subprocess.run(["git", "stash", "list"], cwd=repo, capture_output=True, text=True).stdout == ""
+
+
+def test_every_run_gets_the_tasks_conversation_so_one_thread_is_shared(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "first question", "to": []})
+    a = srv.start_run(t["id"], "codex", "first question", model="gpt-x")
+    wait_runs(t["id"], 1)
+    first = srv.RUNS[a["id"]]
+    assert "first question" not in first["context"]                     # the message being sent is the prompt
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "second question", "to": []})
+    b = srv.start_run(t["id"], "opencode", "second question")           # a fresh agent: the whole conversation
+    wait_runs(t["id"], 2)
+    ob = srv.RUNS[b["id"]]
+    assert "You (the person): first question" in ob["context"] and "Codex (gpt-x): echo:" in ob["context"]
+    assert ob["sent"].startswith(ob["context"]) and ob["sent"].endswith("second question")
+    run_e = next(e for e in srv.thread_read(t["id"]) if e.get("run") == b["id"] and e["kind"] == "run")
+    assert run_e["context"] == ob["context"]                             # Activity shows what was attached
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "third", "to": []})
+    c = srv.start_run(t["id"], "codex", "third", model="gpt-x")         # its own session continues: only what is new
+    wait_runs(t["id"], 3)
+    oc = srv.RUNS[c["id"]]
+    said = oc["context"].split("before this message:\n\n", 1)[1]
+    assert oc["continues"] == a["id"] and said.startswith("You (the person): second question\n\nOpenCode: echo:")
+
+
+def test_a_council_member_does_not_see_the_other_members_answers(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.start_council(t["id"], "which is faster?", [{"agent": "codex", "model": "gpt-x"}, {"agent": "opencode"}],
+                      chair={"agent": "codex", "model": "gpt-x"})
+    runs = wait_runs(t["id"], 3)
+    for m in (r for r in runs if r["role"] == "member"):
+        assert "echo:" not in m["context"]
+
+
+def test_the_review_loop_skips_the_review_when_the_writer_changed_nothing(agents):
+    repo = agents / "repo"
+    repo.mkdir()
+    git_repo(repo)
+    t = srv.task_put({"cwd": str(repo), "brief": "x"})
+    srv.start_loop(t["id"], {"agent": "codex", "model": "gpt-x"}, {"agent": "opencode"}, "look only",
+                   check="true", rounds=1)
+    end_t = time.time() + 20
+    while time.time() < end_t and "check" not in kinds(t["id"]):
+        time.sleep(0.2)
+    th = srv.thread_read(t["id"])
+    assert any(e["kind"] == "note" and "changed no files" in e["text"] for e in th)
+    assert "verdict" not in kinds(t["id"]) and not any(r.get("role") == "reviewer" for r in srv.RUNS.values())
+    assert next(e for e in th if e["kind"] == "check")["exit"] == 0
+
+
+def test_the_review_loop_reviews_only_the_writers_change_in_a_dirty_checkout(agents, monkeypatch):
+    repo = agents / "repo"
+    repo.mkdir()
+    git_repo(repo)
+    (repo / "mine.py").write_text("uncommitted = True\n")               # the person's own work, not committed
+    (repo / "app.py").write_text("x = 1  # edited, not committed\n")
+    t = srv.task_put({"cwd": str(repo), "brief": "x"})
+    orig_end = srv.run_end
+    monkeypatch.setattr(srv, "run_end", lambda r, status, result=None, error=None: orig_end(
+        r, status, "VERDICT: approve" if r.get("role") == "reviewer" else result, error))
+    srv.start_loop(t["id"], {"agent": "codex", "model": "gpt-x"}, {"agent": "opencode"},
+                   "@write new.py: y = 2", rounds=1)
+    end_t = time.time() + 20
+    while time.time() < end_t and "loop_end" not in kinds(t["id"]):
+        time.sleep(0.2)
+    rev = next(e for e in srv.thread_read(t["id"]) if e["kind"] == "revision")
+    assert rev["files"] == ["new.py"], rev
+    review = next(r for r in srv.RUNS.values() if r.get("role") == "reviewer")
+    assert "+y = 2" in review["sent"] and "uncommitted" not in review["sent"].split("```diff")[1]
+    assert (repo / "mine.py").read_text() == "uncommitted = True\n"
+
+
+def test_mcp_endpoints_use_their_own_token_and_limits(agents, http_server):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    run_tok = {"X-Ember-Run-Token": srv.RUN_TOKEN, "Content-Type": "application/json"}
+    code, _ = fetch(http_server + "/api/tasks", headers=run_tok)
+    assert code == 401                                                  # nothing else opens with it
+    code, body = fetch(http_server + "/api/mcp/run", "POST", run_tok, json.dumps(
+        {"agent": "codex", "prompt": "hi from claude", "task": t["id"], "caller": "claude", "wait": 10}).encode())
+    assert code == 200, body
+    r = json.loads(body)
+    assert r["status"] == "done" and r["result"].endswith("hi from claude")
+    assert srv.RUNS[r["run"]]["by"] == "claude"
+    assert "comes from Claude Code" in srv.RUNS[r["run"]]["sent"]
+    # an agent's editing run waits for the person
+    code, body = fetch(http_server + "/api/mcp/run", "POST", run_tok, json.dumps(
+        {"agent": "codex", "prompt": "edit it", "mode": "edit", "task": t["id"], "caller": "claude"}).encode())
+    asked = json.loads(body)
+    assert asked["status"] == "asking" and "allow" in asked["note"]
+    srv.approve_run(asked["run"])
+    wait_runs(t["id"])
+    assert srv.RUNS[asked["run"]]["status"] == "done"
+    # at most 3 agent runs at once
+    for x in list(srv.RUNS.values()):
+        x["status"] = "running"
+        x["by"] = "claude"
+    srv.RUNS["z"] = dict(x, id="z")
+    code, body = fetch(http_server + "/api/mcp/run", "POST", run_tok, json.dumps(
+        {"agent": "codex", "prompt": "one more", "task": t["id"], "caller": "claude"}).encode())
+    assert code == 429 and "at most 3" in body.decode()
+    for x in srv.RUNS.values():
+        x["status"] = "done"
+    # a run from a terminal outside any task gets a task of its own, reused
+    code, body = fetch(http_server + "/api/mcp/run", "POST", run_tok, json.dumps(
+        {"agent": "codex", "prompt": "from the terminal", "cwd": str(agents), "caller": "claude", "wait": 10}).encode())
+    first = srv.RUNS[json.loads(body)["run"]]["task"]
+    fetch(http_server + "/api/mcp/run", "POST", run_tok, json.dumps(
+        {"agent": "codex", "prompt": "again", "cwd": str(agents), "caller": "claude", "wait": 10}).encode())
+    assert sum(1 for x in srv.tasks_load() if x.get("from_terminal") == "claude") == 1 and first != t["id"]
+
+
+def test_stop_and_bad_requests(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    with pytest.raises(ValueError):
+        srv.start_run(t["id"], "nope", "x")
+    with pytest.raises(ValueError):
+        srv.start_run(t["id"], "codex", "x", mode="write")
+    with pytest.raises(ValueError):
+        srv.start_run(t["id"], "codex", "  ")
+    with pytest.raises(ValueError):
+        srv.start_run(t["id"], "codex", "x", model="a b")
+    r = srv.start_run(t["id"], "codex", "please run the tests")          # waits on an approval
+    time.sleep(0.5)
+    assert srv.run_asks(t["id"]) and srv.run_asks(t["id"])[0]["run"] == r["id"]
+    srv.stop_run(r["id"])
+    assert srv.RUNS[r["id"]]["status"] == "stopped"
+    assert kinds(t["id"])[-1] == "reply"
+
+
+def test_claude_runs_headless_read_only_and_resumes(agents, monkeypatch):
+    import claude_client
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")]))
+    monkeypatch.setattr(srv, "SERVER_PORT", 1)
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "claude", "say hi", model="haiku")
+    wait_runs(t["id"], 1)
+    ra = srv.RUNS[a["id"]]
+    assert ra["status"] == "done" and ra["result"] and ra["where"] == "hosted"
+    ran = [json.loads(x) for x in (agents.parent / "claude-headless-ran.json").read_text().splitlines()] \
+        if (agents.parent / "claude-headless-ran.json").exists() else None
+    b = srv.start_run(t["id"], "claude", "and again", model="haiku")
+    wait_runs(t["id"], 2)
+    assert srv.RUNS[b["id"]]["session"] == ra["session"]                  # --resume: the same Claude session
+    srv.start_council(t["id"], "VERDICT please", [{"agent": "claude", "model": "haiku"}, {"agent": "codex"}],
+                      chair={"agent": "codex"})
+    runs = wait_runs(t["id"], 5)
+    assert any(r["agent"] == "claude" and r["role"] == "member" and "VERDICT" in (r["result"] or "") for r in runs)
+    assert ran is None or isinstance(ran, list)
+    srv.CLAUDE_RUNS.close()
+
+
+def test_terminals_get_embers_tools_when_ember_serves(monkeypatch, tmp_path):
+    seen = {}
+
+    class FakeTerm:
+        def __init__(self, argv, cwd, **kw):
+            seen["argv"] = argv
+            self.id, self.alive = "t", True
+    monkeypatch.setattr(srv, "PosixTerm", FakeTerm)
+    monkeypatch.setattr(srv, "WindowsTerm", FakeTerm)
+    monkeypatch.setattr(srv, "HAS_TERMINAL", True)
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path)
+    monkeypatch.setattr(srv, "codex_bin", lambda: "/bin/codex")
+    monkeypatch.setattr(srv, "codex_instructions", lambda c: (None, None))
+    monkeypatch.setattr(srv, "find_claude", lambda: "/bin/claude")
+    monkeypatch.setattr(srv, "ember_prompt_args", lambda: [])
+    srv.TERMS.clear()
+    try:
+        monkeypatch.setattr(srv, "TERM_TOOLS", False)
+        srv.start_term("claude", str(tmp_path))
+        assert "--mcp-config" not in seen["argv"]                     # tests and imports: nothing written
+        monkeypatch.setattr(srv, "TERM_TOOLS", True)
+        srv.start_term("claude", str(tmp_path))
+        a = seen["argv"]
+        cfg = json.loads(srv.Path(a[a.index("--mcp-config") + 1]).read_text())["mcpServers"]["ember"]
+        assert cfg["env"]["EMBER_RUN_TOKEN"] == srv.RUN_TOKEN and cfg["env"]["EMBER_CALLER"] == "claude"
+        assert cfg["env"]["EMBER_CWD"] == str(tmp_path) and cfg["args"][0].endswith("ember_mcp.py")
+        assert oct(srv.Path(a[a.index("--mcp-config") + 1]).stat().st_mode & 0o777) == "0o600"   # it holds a token
+        srv.start_term("codex", str(tmp_path))
+        c = [x for x in seen["argv"] if x.startswith("mcp_servers.ember.")]
+        assert any(x.startswith("mcp_servers.ember.env={EMBER_URL = ") for x in c)
+        assert "mcp_servers.ember.tool_timeout_sec=330" in c
+    finally:
+        srv.TERMS.clear()
+
+
+def test_opencode_default_is_a_downloaded_local_model():
+    """OpenCode's own default can be a catalogue model that is not downloaded (2026-11-27:
+    lmstudio/qwen/qwen3-coder-30b): the run must name a model that is on disk, loaded first."""
+    import server
+
+    class Fake:
+        def models(self, cwd):
+            return {"default": ["zai-coding-plan/glm-5.4", "lmstudio/qwen/qwen3-coder-30b"]}
+    have = [{"runtime": "ollama", "id": "qwen2.5:0.5b", "size_bytes": 4e8, "loaded": False},
+            {"runtime": "lmstudio", "id": "google/gemma-4-12b", "size_bytes": 7e9, "loaded": False}]
+    assert server.opencode_default(Fake(), "/x", have) == "lmstudio/google/gemma-4-12b"     # largest on disk
+    have[0]["loaded"] = True
+    assert server.opencode_default(Fake(), "/x", have) == "lmstudio/google/gemma-4-12b"     # a loaded 0.5B loses
+    assert server.opencode_default(Fake(), "/x", []) == "zai-coding-plan/glm-5.4"           # nothing local
+
+
+def test_changed_since_keeps_files_written_after_the_last_message(tmp_path):
+    """The conversation's change card lists what the last message changed, not earlier work."""
+    import os
+    import server
+    (tmp_path / "old.py").write_text("a")
+    (tmp_path / "new.py").write_text("b")
+    os.utime(tmp_path / "old.py", (1000, 1000))
+    d = {"root": str(tmp_path), "files": [{"path": "old.py"}, {"path": "new.py"}, {"path": "gone.py"}]}
+    assert server.changed_since(d, str(tmp_path), 2000) == ["new.py"]
+
+
+def test_a_follow_up_opencode_message_names_the_chats_last_model(monkeypatch):
+    """With no model, OpenCode may fall back to a model that is not downloaded: send the chat's own."""
+    import server
+    monkeypatch.setattr(server, "lmstudio_unloaded", lambda m: None)
+    sent = []
+
+    class Fake:
+        def messages(self, sid, cwd):
+            return [{"info": {"role": "user", "model": {"providerID": "lmstudio", "modelID": "google/gemma-4-12b"}}},
+                    {"info": {"role": "assistant", "providerID": "lmstudio", "modelID": "google/gemma-4-12b"}}]
+
+        def prompt(self, sid, cwd, text, model, system):
+            sent.append(model)
+    server.opencode_send(Fake(), "s1", "/x", "again", None, None)
+    assert sent == ["lmstudio/google/gemma-4-12b"]

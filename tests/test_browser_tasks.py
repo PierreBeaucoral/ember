@@ -1,0 +1,248 @@
+"""Browser tests: two tasks stay apart through a handoff, task switches and a restart.
+
+Run:  EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_tasks.py
+Same harness as tests/test_browser.py (throwaway home, fake claude and codex).
+A task's sessions are (provider, profile root, id); these tests check from the
+page that one task's handoff, conversation, agent and folder never leak into
+another's, and that all of it reads back the same after Ember restarts.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+
+from test_browser import ROOT, serve, page, _new_task, transcript  # noqa: F401 (page is a fixture)
+
+
+@pytest.fixture
+def ember():
+    """serve(), driven by hand so a test can restart the server (restart())."""
+    gen = serve()
+    d = next(gen)
+    d["gen"] = gen
+    yield d
+    if d.get("gen"):
+        next(d["gen"], None)            # serve() stops its server after the yield
+    if d.get("proc"):
+        d["proc"].terminate()
+        d["proc"].wait(timeout=10)
+
+
+def restart(ember):
+    """Stop the server and start server.py again with the same home, port and
+    environment as serve(), so the page keeps its origin (cookie, localStorage)."""
+    next(ember.pop("gen"), None)
+    home, port = ember["home"], ember["url"].rsplit(":", 1)[1]
+    b = home / "bin"
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "AppData"),
+               XDG_CONFIG_HOME=str(home / ".config"), CLAUDE_ROOT=str(home / ".claude"),
+               CLAUDE_BIN=str(b / "claude"), CODEX_BIN=str(b / "codex"), PI_BIN=str(b / "pi"),
+               MARKITDOWN_BIN=str(b / "markitdown"), CDL_UPDATES="0", CDL_IMPROVE="0", CDL_NO_OPEN="1",
+               CDL_VIZ_DIR=str(home / "viz"))
+    p = subprocess.Popen([sys.executable, "-B", str(ROOT / "server.py"), "--port", port],
+                         env=env, cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    ember["proc"] = p
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(ember["url"] + "/", timeout=1)
+            return
+        except OSError:
+            if p.poll() is not None:
+                break
+            time.sleep(0.1)
+    pytest.fail("server did not restart: " + p.stderr.read().decode()[-2000:])
+
+
+def tasks(page):
+    return {t["id"]: t for t in page.evaluate("api('/api/tasks')")["tasks"]}
+
+
+def shape(t):
+    """What must never change behind the person's back: folder and session links."""
+    return t["cwd"], [(s["provider"], s["root"], s["id"], s["linked"]) for s in t["sessions"]]
+
+
+def open_task(page, tid, expect, timeout=20000):
+    """Pick a task in the list and wait for its conversation to show `expect`.
+    20 s by default: longer than one orphaned 15 s Codex long poll, which on
+    WebKit can hold the page's requests back (see the xfail tests below)."""
+    page.locator(f'#tklist [data-task="{tid}"]').click()
+    page.wait_for_function("([id, s]) => TK.cur && TK.cur.id === id && $('#tkconv').textContent.includes(s)",
+                           arg=[tid, expect], timeout=timeout)
+
+
+def claude_transcript(home, profile, cwd, sid, said):
+    d = home / profile / "projects" / str(cwd).replace("/", "-")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{sid}.jsonl").write_text(transcript(cwd, said, 1).replace(f'"sessionId": "{said}"', f'"sessionId": "{sid}"'))
+
+
+def test_two_tasks_stay_apart_through_a_handoff_task_switches_and_a_restart(page, ember):
+    home = ember["home"]
+    alpha, beta = home / "Alpha", home / "Beta"
+    _new_task(page, alpha, "codex", "alpha brief")
+    page.wait_for_function("() => /echo: alpha brief/.test($('#tkconv').textContent)", timeout=10000)
+    a = page.evaluate("TK.cur.id")
+    _new_task(page, beta, "codex", "beta brief")
+    page.wait_for_function("() => /echo: beta brief/.test($('#tkconv').textContent)", timeout=10000)
+    b = page.evaluate("TK.cur.id")
+    b_before = tasks(page)[b]
+
+    # hand Alpha over to Claude Code
+    open_task(page, a, "echo: alpha brief")
+    page.locator("#tkMore").click()
+    page.get_by_role("menuitem", name="Hand over to Claude Code…").click()
+    page.wait_for_selector("#tkhand", state="visible")
+    assert "alpha brief" in page.locator("#tkhtext").input_value()
+    assert "beta brief" not in page.locator("#tkhtext").input_value()
+    page.locator("#tkhgo").click()
+    page.wait_for_selector("#tkhand", state="hidden", timeout=10000)
+    page.wait_for_function("() => TK.cur && TK.cur.sessions.length === 2")
+    now = tasks(page)
+    ta, tb = now[a], now[b]
+    assert [s["provider"] for s in ta["sessions"]] == ["codex", "claude"]
+    assert ta["cwd"] == str(alpha) and ta["sessions"][1]["root"] == str(home / ".claude")
+    assert {k: v for k, v in tb.items() if k != "attention"} == \
+        {k: v for k, v in b_before.items() if k != "attention"}            # Beta: not touched at all
+    a_codex, a_claude, b_codex = ta["sessions"][0]["id"], ta["sessions"][1]["id"], tb["sessions"][0]["id"]
+    assert len({a_codex, a_claude, b_codex}) == 3
+    term = next(t for t in page.evaluate("api('/api/term/list')") if t.get("sid") == a_claude)
+    assert term["cwd"] == str(alpha)                                   # Claude Code runs in Alpha
+    claude_transcript(home, ".claude", alpha, a_claude, "claude on alpha")
+
+    # switching shows each task's own conversation, agent and folder
+    for _ in range(2):
+        open_task(page, b, "echo: beta brief")
+        assert "alpha" not in page.locator("#tkconv").inner_text()
+        meta = page.locator("#tkmeta").inner_text()
+        assert "Codex" in meta and "Beta" in meta and "Alpha" not in meta
+        assert page.evaluate("tkSession(TK.cur).id") == b_codex
+        open_task(page, a, "claude on alpha")
+        assert "beta" not in page.locator("#tkconv").inner_text()
+        meta = page.locator("#tkmeta").inner_text()
+        assert "Claude Code" in meta and "Alpha" in meta and "Beta" not in meta
+        assert page.evaluate("tkSession(TK.cur).id") == a_claude
+    # Beta's Codex thread still answers in its own thread
+    open_task(page, b, "echo: beta brief")
+    page.locator("#tktext").fill("beta again")
+    page.locator("#tktext").press("Enter")
+    page.wait_for_function("() => /echo: beta again/.test($('#tkconv').textContent)", timeout=10000)
+    before = {k: shape(t) for k, t in tasks(page).items()}
+    assert before[a] == shape(ta) and before[b] == shape(tb)
+    raw = next(home.rglob("claude-devtools/tasks.json"))
+    raw_before = raw.read_bytes()
+
+    # restart Ember (the page leaves first so its polls do not hit a dead server)
+    page.goto("about:blank")
+    restart(ember)
+    assert raw.read_bytes() == raw_before
+    page.goto(ember["url"] + "/launch?k=" + ember["token"])
+    page.wait_for_function("() => typeof AD !== 'undefined' && AD.list.length > 0")
+    page.evaluate("setLayout('task')")
+    page.wait_for_selector(f'#tklist [data-task="{a}"]')
+    assert {k: shape(t) for k, t in tasks(page).items()} == before
+    open_task(page, a, "claude on alpha")
+    assert page.evaluate("tkSession(TK.cur).id") == a_claude and "Claude Code" in page.locator("#tkmeta").inner_text()
+    # Beta: the fake Codex kept its threads in memory, so after the restart the
+    # thread is unknown. Ember must say so, and must not start another thread.
+    open_task(page, b, "Could not read the conversation")
+    assert page.evaluate("tkSession(TK.cur).id") == b_codex and "Codex" in page.locator("#tkmeta").inner_text()
+    with page.expect_request("**/api/codex/send") as req:
+        page.locator("#tktext").fill("after the restart")
+        page.locator("#tktext").press("Enter")
+    assert json.loads(req.value.post_data)["thread"] == b_codex       # resumes the original thread
+    page.locator("#toasts .toast[data-kind=err]", has_text="Not sent").wait_for(timeout=10000)
+    assert page.locator("#tktext").input_value() == "after the restart"   # the text is kept
+    assert {k: shape(t) for k, t in tasks(page).items()} == before    # no new link, no moved folder
+    assert page.evaluate("api('/api/codex/threads')")["data"] == []   # no new thread anywhere
+    assert raw.read_bytes() == raw_before
+
+
+# ---------------------------------------------------------------- defects found here
+# Each is one assertion for a defect these tests found on 2026-11-26 and that
+# was fixed the same day; they stay as regression tests.
+
+# Both Codex approval cards come from tkFollowCodex(gen, thread), which starts
+# at the global TK.seq. The loop of the task on screen before keeps moving
+# TK.seq past every event (of any thread) until openTask bumps TK.gen, and
+# openTask also clears TK.asks; an approval asked meanwhile is never replayed.
+def test_a_second_codex_task_shows_its_approval(page, ember):
+    _new_task(page, ember["home"] / "Alpha", "codex", "say hi")
+    page.wait_for_function("() => /echo: say hi/.test($('#tkconv').textContent)", timeout=10000)
+    _new_task(page, ember["home"] / "Beta", "codex", "please run the tests")
+    page.locator(".tkask").wait_for(timeout=10000)
+
+
+def test_a_pending_codex_approval_survives_switching_tasks(page, ember):
+    _new_task(page, ember["home"] / "Beta", "codex", "please run the tests")
+    page.locator(".tkask").wait_for(timeout=10000)                     # first task: the card shows
+    b = page.evaluate("TK.cur.id")
+    _new_task(page, ember["home"] / "Alpha", "codex", "say hi")
+    page.wait_for_function("() => /echo: say hi/.test($('#tkconv').textContent)", timeout=10000)
+    assert "needs attention" in page.locator("#tkgroups").inner_text().lower()   # the server knows
+    page.locator(f'#tklist [data-task="{b}"]').click()
+    page.wait_for_function("id => TK.cur.id === id", arg=b)
+    page.locator(".tkask").wait_for(timeout=5000)
+
+
+def _two_codex_tasks(page, ember):
+    ids = []
+    for name in ("alpha", "beta"):
+        _new_task(page, ember["home"] / name.capitalize(), "codex", name + " brief")
+        page.wait_for_function("s => $('#tkconv').textContent.includes(s)", arg="echo: " + name + " brief",
+                               timeout=10000)
+        ids.append(page.evaluate("TK.cur.id"))
+    return ids
+
+
+def test_switching_tasks_never_shows_the_previous_tasks_conversation(page, ember):
+    a, b = _two_codex_tasks(page, ember)                               # Beta on screen
+    held = []
+    page.route("**/api/task/messages*", lambda r: held.append(r))      # Alpha's read is slow
+    page.locator(f'#tklist [data-task="{a}"]').click()
+    page.wait_for_function("id => TK.cur.id === id && /Alpha/.test($('#tkmeta').textContent)", arg=a)
+    try:
+        assert "beta brief" not in page.locator("#tkconv").inner_text()
+    finally:
+        for r in held:
+            r.continue_()
+        page.unroute("**/api/task/messages*")
+
+
+def test_switching_between_codex_tasks_never_stalls_the_page(page, ember, request):
+    a, b = _two_codex_tasks(page, ember)
+    for _ in range(4):
+        for tid, brief in ((a, "alpha brief"), (b, "beta brief")):
+            open_task(page, tid, "echo: " + brief, timeout=3000)
+
+
+def _work_profile_task(page, ember, folder):
+    """A task whose one Claude Code session was linked under ~/.claude-work,
+    while the profile on screen is the default one."""
+    home = ember["home"]
+    folder.mkdir(exist_ok=True)
+    claude_transcript(home, ".claude-work", folder, "11111111-0000-4000-8000-000000000000", "said under work")
+    t = page.evaluate("cwd => api('/api/tasks', {cwd, brief: 'work-profile task'})", str(folder))
+    page.evaluate("([id, root]) => api('/api/tasks', {id, link: {provider: 'claude', "
+                  "id: '11111111-0000-4000-8000-000000000000', root}})", [t["id"], str(home / ".claude-work")])
+    page.evaluate("setLayout('task')")
+    page.evaluate("loadTasks()")
+    page.evaluate("id => openTask(id)", t["id"])                       # resolves once its messages are read
+    return t["id"]
+
+
+def test_a_claude_session_linked_under_another_profile_shows_its_conversation(page, ember):
+    _work_profile_task(page, ember, ember["home"] / "Alpha")
+    assert "said under work" in page.locator("#tkconv").inner_text()
+
+
+def test_sending_to_a_claude_session_of_another_profile_does_not_start_a_new_one(page, ember):
+    tid = _work_profile_task(page, ember, ember["home"] / "Gamma")      # no chat in the default profile
+    page.evaluate("async () => { $('#tktext').value = 'carry on'; "
+                  "await $('#tkcomposer').onsubmit(new Event('submit')); }")
+    s = tasks(page)[tid]["sessions"]
+    assert [(x["provider"], x["root"]) for x in s] == [("claude", str(ember["home"] / ".claude-work"))]

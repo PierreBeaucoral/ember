@@ -31,3 +31,6 @@ graphify-out/
 
 # PyInstaller output (packaging/pyinstaller/build.py)
 /dist/
+
+# agents' and tasks' git worktrees (Claude Code and Ember create them here)
+.claude/worktrees/

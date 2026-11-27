@@ -1,0 +1,244 @@
+"""Claude Code run headless (`claude -p --output-format stream-json`), one child per run.
+
+Each run is one non-interactive Claude Code process in a folder: the prompt goes
+in on stdin (closed after it, so long prompts and the variadic --allowedTools /
+--mcp-config flags never swallow it), and its stream-json lines on stdout become
+events in one ring, read with `events_since` like codex_client.AppServer's.
+
+Print mode cannot ask the person anything, so every run uses
+--permission-mode dontAsk --permission-prompts none: what is not pre-approved is
+refused and comes back to the model as an error tool_result. "read" runs get
+Read, Grep and Glob; "edit" runs add Edit, Write, MultiEdit and Bash (a shell, so
+the agent can run tests and builds; Pierre asked for it on 2026-11-27), minus
+DENIED_BASH. --tools limits the built-in tools Claude can see, so allow rules in
+the person's or project's settings cannot widen a read run, and --strict-mcp-config loads Ember's
+MCP server only (none of the person's connectors). (acceptEdits was tried live
+and let `touch` through Bash, so it is not used.) Checked live on 2026-11-26: a
+read run that tried Write was refused and created nothing.
+
+Shapes observed from Claude Code 2.1.332 (`--verbose --include-partial-messages`),
+keys only, one line each; the reader uses the ones marked *:
+
+    system/hook_started   {type, subtype, hook_event, hook_id, hook_name, session_id, uuid}
+    system/hook_response  {... exit_code, outcome, output, stdout, stderr}
+  * system/init           {type, subtype, session_id, model, cwd, tools[], permissionMode,
+                           mcp_servers, skills, slash_commands, claude_code_version, ...}
+    system/status | thinking_tokens | commands_changed   {type, subtype, session_id, ...}
+    system/permission_denied  {tool_name, tool_use_id, decision_reason_type, message}
+  * stream_event          {type, event: {type: content_block_delta, index,
+                           delta: {type: text_delta, text}}, session_id, parent_tool_use_id}
+                          (also message_start, content_block_start/stop, message_delta, message_stop)
+  * assistant             {type, message: {content: [{type: text, text}
+                           | {type: tool_use, id, name, input} | {type: thinking, ...}]},
+                           session_id, parent_tool_use_id}
+  * user                  {type, message: {content: [{type: tool_result, tool_use_id,
+                           content: str | [{type: text, text}], is_error?}]},
+                           tool_use_result, tool_result_meta}
+    rate_limit_event      {type, rate_limit_info, session_id}
+  * result/success        {type, subtype, is_error, result, duration_ms, num_turns, usage,
+                           total_cost_usd, permission_denials[], stop_reason, session_id, ...}
+
+A refused tool arrives as a tool_result with is_error true (and a
+system/permission_denied line, and an entry in result.permission_denials).
+"""
+import collections
+import json
+import secrets
+import subprocess
+import threading
+import time
+import uuid
+
+EVENTS_KEPT = 5000              # ponytail: one ring for all runs; per-run rings if many run at once
+PERMISSION_MODE = "dontAsk"     # refuse whatever is not pre-approved: print mode cannot ask
+# Read runs (council, chair, reviewer) never get Bash: a shell can write, and --tools limits the
+# built-in tools Claude can even see, so the person's own allow rules cannot widen them.
+# Edit runs get a shell; agent-started edit runs still need the person's approval (server.start_run).
+READ_TOOLS = ["Read", "Grep", "Glob", "LS"]          # LS is gone in 2.1.332; unknown names are ignored
+EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "Bash"]
+# ponytail: prefix rules, not a sandbox (a determined `sh -c` gets past them); OS sandbox if that bites
+DENIED_BASH = ["Bash(git push:*)", "Bash(git reset --hard:*)", "Bash(rm -rf:*)", "Bash(sudo:*)"]
+EMBER_TOOLS = ["mcp__ember__list_agents", "mcp__ember__start_run", "mcp__ember__run_result",
+               "mcp__ember__run_check"]
+BRIEF = 200
+
+
+def brief(value):
+    """A short one-line human summary of a tool's input or result."""
+    if isinstance(value, dict):
+        for k in ("file_path", "path", "command", "pattern", "url", "query", "description"):
+            if isinstance(value.get(k), str) and value[k]:
+                value = value[k]
+                break
+        else:
+            value = json.dumps(value, ensure_ascii=False)
+    elif isinstance(value, list):           # tool_result content as blocks
+        value = " ".join(b.get("text", "") for b in value if isinstance(b, dict))
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= BRIEF else text[:BRIEF - 1] + "…"
+
+
+class Runs:
+    def __init__(self, binary, env=None):
+        self.binary = binary                    # a path, or a list (tests' fake: [python, fake.py])
+        self.env = env
+        self.runs = {}                          # run id -> state (and its process under "_proc")
+        self.lock = threading.Lock()            # status changes: each run ends exactly once
+        self.events = collections.deque(maxlen=EVENTS_KEPT)
+        self.seq = 0
+        self.cond = threading.Condition()
+
+    # ---------------------------------------------------------------- runs
+    def argv(self, model=None, mode="read", session=None, resume=None, system=None, mcp_config=None):
+        if mode not in ("read", "edit"):
+            raise ValueError("mode is read or edit")
+        tools = READ_TOOLS + (EDIT_TOOLS if mode == "edit" else [])
+        cmd = list(self.binary) if isinstance(self.binary, list) else [self.binary]
+        cmd += ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                "--tools", ",".join(tools),
+                "--allowedTools", *tools, *(EMBER_TOOLS if mcp_config else []),   # variadic: a flag must follow it
+                *(["--disallowedTools", *DENIED_BASH] if "Bash" in tools else []),
+                "--permission-mode", PERMISSION_MODE, "--permission-prompts", "none",
+                "--strict-mcp-config"]          # only Ember's server: none of the person's connectors
+        if mcp_config:                          # variadic too: the session flag follows it
+            cmd += ["--mcp-config", mcp_config]
+        cmd +=["--resume", resume] if resume else ["--session-id", session]
+        if model:
+            cmd += ["--model", model]
+        if system:
+            cmd += ["--append-system-prompt", system]
+        return cmd
+
+    def start(self, cwd, prompt, model=None, mode="read", resume=None, system=None, mcp_config=None):
+        """Start one run in cwd. Returns {"id", "session"}: the session is the
+        one resumed, or a new uuid given to Claude Code with --session-id."""
+        session = resume or str(uuid.uuid4())
+        cmd = self.argv(model, mode, session, resume, system, mcp_config)
+        rid = secrets.token_hex(4)
+        proc = subprocess.Popen(cmd, cwd=cwd, env=self.env, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        st = self.runs[rid] = {"status": "running", "session": session, "result": None, "usage": None,
+                               "duration_ms": None, "error": None, "cwd": cwd, "model": model,
+                               "mode": mode, "_proc": proc, "_t0": time.time(),
+                               "_stderr": collections.deque(maxlen=50)}
+        self._event("claude/started", {"run": rid, "session": session, "model": model,
+                                       "mode": mode, "cwd": cwd})
+        threading.Thread(target=self._feed, args=(proc, prompt), daemon=True).start()
+        err = threading.Thread(target=self._drain, args=(proc, st["_stderr"]), daemon=True)
+        err.start()
+        threading.Thread(target=self._read, args=(rid, proc, err), daemon=True).start()
+        return {"id": rid, "session": session}
+
+    def stop(self, run_id):
+        """Terminate a running run. False if it is unknown or already over."""
+        st = self.runs.get(run_id)
+        if not st or not self._end(st, "stopped"):
+            return False
+        proc = st["_proc"]
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        self._event("claude/stopped", {"run": run_id})
+        return True
+
+    def state(self, run_id):
+        st = self.runs[run_id]
+        out = {k: v for k, v in st.items() if not k.startswith("_")}
+        if out["duration_ms"] is None:
+            out["duration_ms"] = int((time.time() - st["_t0"]) * 1000)
+        return out
+
+    def close(self):
+        for rid in list(self.runs):
+            self.stop(rid)
+
+    def _end(self, st, status, **fields):
+        """Set a run's final status once; False when it had already ended."""
+        with self.lock:
+            if st["status"] != "running":
+                return False
+            st["status"] = status
+            st.update(fields)
+            return True
+
+    # ---------------------------------------------------------------- the child
+    @staticmethod
+    def _feed(proc, prompt):
+        try:
+            proc.stdin.write(prompt.encode("utf-8"))
+            proc.stdin.close()
+        except OSError:                         # it exited before reading: the reader reports that
+            pass
+
+    @staticmethod
+    def _drain(proc, tail):
+        for line in proc.stderr:
+            tail.append(line.decode("utf-8", "replace").rstrip())
+
+    def _read(self, rid, proc, err):
+        st = self.runs[rid]
+        for line in proc.stdout:
+            try:
+                self._line(rid, st, json.loads(line))
+            except Exception:                   # malformed or unexpected: never kill the reader
+                continue
+        code = proc.wait()
+        err.join(2)
+        tail = "\n".join(list(st["_stderr"])[-10:])
+        if self._end(st, "failed", error=f"Claude Code exited ({code}) without a result",
+                     duration_ms=int((time.time() - st["_t0"]) * 1000)):
+            self._event("claude/exited", {"run": rid, "code": code, "stderr_tail": tail})
+
+    def _line(self, rid, st, msg):
+        kind = msg.get("type")
+        if kind == "system" and msg.get("subtype") == "init":
+            st["session"] = msg.get("session_id") or st["session"]
+            st["model"] = msg.get("model") or st["model"]
+        elif kind == "stream_event":
+            ev = msg.get("event") or {}
+            d = ev.get("delta") or {}
+            if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
+                self._event("claude/delta", {"run": rid, "text": d.get("text", "")})
+        elif kind == "assistant":
+            for b in (msg.get("message") or {}).get("content") or []:
+                if b.get("type") == "text" and b.get("text"):
+                    self._event("claude/text", {"run": rid, "text": b["text"]})
+                elif b.get("type") == "tool_use":
+                    self._event("claude/tool", {"run": rid, "id": b.get("id"), "name": b.get("name"),
+                                                "brief": brief(b.get("input"))})
+        elif kind == "user":
+            content = (msg.get("message") or {}).get("content")
+            for b in content if isinstance(content, list) else []:
+                if b.get("type") == "tool_result":
+                    self._event("claude/tool_result", {"run": rid, "id": b.get("tool_use_id"),
+                                                       "ok": not b.get("is_error"),
+                                                       "brief": brief(b.get("content"))})
+        elif kind == "result":
+            failed = bool(msg.get("is_error"))
+            fields = {"result": msg.get("result"), "usage": msg.get("usage"),
+                      "duration_ms": msg.get("duration_ms")}
+            if self._end(st, "failed" if failed else "done",
+                         error=(msg.get("result") or msg.get("subtype") or "error") if failed else None,
+                         **fields):
+                self._event("claude/done", {"run": rid, **fields, "is_error": failed})
+
+    # ---------------------------------------------------------------- events
+    def _event(self, method, params):
+        with self.cond:
+            self.seq += 1
+            self.events.append({"seq": self.seq, "method": method, "params": params, "t": time.time()})
+            self.cond.notify_all()
+
+    def events_since(self, since, run=None, wait=0):
+        """Events after `since` (for one run, or all), waiting up to `wait` s
+        for one. `reset` is true when `since` fell out of the ring: reload."""
+        with self.cond:
+            if wait and self.seq <= since:
+                self.cond.wait(wait)
+            first = self.events[0]["seq"] if self.events else self.seq + 1
+            out = [e for e in self.events if e["seq"] > since
+                   and (run is None or e["params"].get("run") == run)]
+            return {"seq": self.seq, "reset": since + 1 < first and since < self.seq, "events": out}

@@ -1,5 +1,5 @@
 {
-  "_comment": "Optional Claude Code add-ons offered by the Add-ons pane (🧩). The app only ever runs the install commands written here: edit this list to change what it proposes. A missing add-on is pre-ticked when used_by_app or default is true. badge (optional) = a short pill next to the name. check.kind: skill = ~/.claude/skills/<name>/SKILL.md, command = ~/.claude/commands/<name>.md, plugin = <name>@<marketplace> in ~/.claude/plugins/installed_plugins.json, statusline / hook = <name> appears in the statusLine / a hook command of ~/.claude/settings.json. {hooks} in a command = how to run tools/devtools_hooks.py with the Python running Ember (the app itself in a frozen build); {app} = this checkout's folder. needs = programs that must be on PATH first. install.posix runs in the login shell (macOS/Linux), install.windows in cmd.exe; an add-on's lines are joined with && into ONE line, so each must be safe to chain: group any a || b in parentheses, never use cmd's `if` (it swallows the rest of the line), and prefix `claude` with `call` on Windows (npm installs it as a .cmd). reinstall (optional, same shape as install) is what the pane runs when an installed add-on is ticked again; without it, install is re-run. prerequisites: how to install each program listed in needs, per OS (mac / linux / windows); the pane shows the command and can run it in the visible terminal. On Windows without winget (older Windows 10, managed PCs), install[\"windows-nowinget\"] is used when present: the program's official installer, downloaded with PowerShell and opened for the user to click through.",
+  "_comment": "Optional Claude Code add-ons offered by the Add-ons pane (🧩). The app only ever runs the install commands written here: edit this list to change what it proposes. A missing add-on is pre-ticked when used_by_app or default is true. badge (optional) = a short pill next to the name. check.kind: skill = ~/.claude/skills/<name>/SKILL.md, command = ~/.claude/commands/<name>.md, plugin = <name>@<marketplace> in ~/.claude/plugins/installed_plugins.json, statusline / hook = <name> appears in the statusLine / a hook command of ~/.claude/settings.json. {hooks} in a command = how to run tools/devtools_hooks.py with the Python running Ember (the app itself in a frozen build); {app} = this checkout's folder; {appdata} = Ember's data folder (quoted), where check.kind venv (markitdown) finds its converter. needs = programs that must be on PATH first. install.posix runs in the login shell (macOS/Linux), install.windows in cmd.exe; an add-on's lines are joined with && into ONE line, so each must be safe to chain: group any a || b in parentheses, never use cmd's `if` (it swallows the rest of the line), and prefix `claude` with `call` on Windows (npm installs it as a .cmd). reinstall (optional, same shape as install) is what the pane runs when an installed add-on is ticked again; without it, install is re-run. prerequisites: how to install each program listed in needs, per OS (mac / linux / windows); the pane shows the command and can run it in the visible terminal. On Windows without winget (older Windows 10, managed PCs), install[\"windows-nowinget\"] is used when present: the program's official installer, downloaded with PowerShell and opened for the user to click through.",
   "addons": [
     {
       "id": "graphify",
@@ -173,6 +173,99 @@
       }
     },
     {
+      "id": "agent-codex",
+      "name": "Codex (agent)",
+      "used_by_app": false,
+      "agent": true,
+      "unlocks": "Start tasks with OpenAI Codex, and hand tasks between Codex and Claude Code. Signs in with your OpenAI account in Codex itself.",
+      "source": "https://github.com/openai/codex",
+      "check": {
+        "kind": "program",
+        "name": "codex"
+      },
+      "needs": [
+        "node"
+      ],
+      "install": {
+        "posix": [
+          "npm install -g @openai/codex"
+        ],
+        "windows": [
+          "call npm install -g @openai/codex"
+        ]
+      },
+      "reinstall": {
+        "posix": [
+          "npm install -g @openai/codex@latest"
+        ],
+        "windows": [
+          "call npm install -g @openai/codex@latest"
+        ]
+      }
+    },
+    {
+      "id": "agent-opencode",
+      "name": "OpenCode (agent)",
+      "used_by_app": false,
+      "agent": true,
+      "unlocks": "Start tasks with OpenCode: hosted models or local ones through Ollama. Its keys stay in OpenCode.",
+      "source": "https://github.com/sst/opencode",
+      "check": {
+        "kind": "program",
+        "name": "opencode"
+      },
+      "needs": [
+        "node"
+      ],
+      "install": {
+        "posix": [
+          "npm install -g opencode-ai@1.19"
+        ],
+        "windows": [
+          "call npm install -g opencode-ai@1.19"
+        ]
+      },
+      "reinstall": {
+        "posix": [
+          "npm install -g opencode-ai@1.19"
+        ],
+        "windows": [
+          "call npm install -g opencode-ai@1.19"
+        ]
+      }
+    },
+    {
+      "id": "agent-pi",
+      "name": "Pi (agent)",
+      "used_by_app": false,
+      "agent": true,
+      "unlocks": "Open Pi, a minimal terminal coding agent, in a task's folder. Its keys stay in Pi.",
+      "source": "https://github.com/badlogic/pi-mono",
+      "check": {
+        "kind": "program",
+        "name": "pi"
+      },
+      "needs": [
+        "node"
+      ],
+      "install": {
+        "posix": [
+          "npm install -g @mariozechner/pi-coding-agent"
+        ],
+        "windows": [
+          "call npm install -g @mariozechner/pi-coding-agent"
+        ]
+      },
+      "reinstall": {
+        "posix": [
+          "npm install -g @mariozechner/pi-coding-agent@latest"
+        ],
+        "windows": [
+          "call npm install -g @mariozechner/pi-coding-agent@latest"
+        ]
+      }
+    },
+    {
       "id": "crossref",
       "name": "crossref",
       "used_by_app": false,
@@ -331,6 +424,60 @@
           "(call claude plugin uninstall document-skills@anthropic-agent-skills || echo was not installed)",
           "(call claude plugin marketplace update anthropic-agent-skills || call claude plugin marketplace add anthropics/skills)",
           "call claude plugin install document-skills@anthropic-agent-skills"
+        ]
+      }
+    },
+    {
+      "id": "markitdown",
+      "name": "MarkItDown",
+      "used_by_app": false,
+      "unlocks": "Preview as text for .docx, .pptx and .xlsx files (Files pane, Review changes), and adding that text to a handoff. Installs Microsoft's MarkItDown into its own Python environment in Ember's data folder.",
+      "source": "https://github.com/microsoft/markitdown",
+      "check": {
+        "kind": "venv",
+        "name": "markitdown"
+      },
+      "needs": [
+        "uv"
+      ],
+      "install": {
+        "posix": [
+          "uv venv --allow-existing --python 3.12 {appdata}/markitdown",
+          "uv pip install --python {appdata}/markitdown 'markitdown[docx,pptx,xlsx]==0.1.9'"
+        ],
+        "windows": [
+          "uv venv --allow-existing --python 3.12 {appdata}\\markitdown",
+          "uv pip install --python {appdata}\\markitdown \"markitdown[docx,pptx,xlsx]==0.1.9\""
+        ]
+      },
+      "reinstall": {
+        "posix": [
+          "uv venv --clear --python 3.12 {appdata}/markitdown",
+          "uv pip install --python {appdata}/markitdown 'markitdown[docx,pptx,xlsx]==0.1.9'"
+        ],
+        "windows": [
+          "uv venv --clear --python 3.12 {appdata}\\markitdown",
+          "uv pip install --python {appdata}\\markitdown \"markitdown[docx,pptx,xlsx]==0.1.9\""
+        ]
+      }
+    },
+    {
+      "id": "libreoffice",
+      "name": "LibreOffice",
+      "used_by_app": false,
+      "unlocks": "Slide decks (.pptx, .ppt, .odp, Keynote) and Word documents shown as pages in Review: LibreOffice converts them to PDF on this computer. Without it a deck is read as text (MarkItDown).",
+      "source": "https://www.libreoffice.org/",
+      "check": {
+        "kind": "program",
+        "name": "soffice"
+      },
+      "needs": [],
+      "install": {
+        "posix": [
+          "if [ \"$(uname)\" = Darwin ]; then brew install --cask libreoffice; elif command -v apt-get >/dev/null 2>&1; then sudo apt-get install -y libreoffice-impress libreoffice-writer; elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y libreoffice-impress libreoffice-writer; else echo 'Install LibreOffice from https://www.libreoffice.org/download/' && false; fi"
+        ],
+        "windows": [
+          "winget install -e --id TheDocumentFoundation.LibreOffice"
         ]
       }
     },
