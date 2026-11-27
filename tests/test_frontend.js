@@ -155,23 +155,23 @@ check("a horizontal rule is not a separator", "text\n---\nmore", o => !o.include
 
 /* ---------------- session titles ---------------- */
 
-eq0("slash-command wrapper becomes the command",
+eq("slash-command wrapper becomes the command",
     cleanTitle("<command-message>graphify</command-message> <command-name>/graphify</command-name> <command-args>--update src</command-args>"),
     "/graphify --update src");
-eq0("truncated wrapper (no closing tag) still cleans",
+eq("truncated wrapper (no closing tag) still cleans",
     cleanTitle("<command-message>improve</command-message>\n<command-name>/improve</command-name>\n<command-args>look at the hooks and"),
     "/improve look at the hooks and");
-eq0("message-only wrapper gets a slash",
+eq("message-only wrapper gets a slash",
     cleanTitle("<command-message>review</command-message>"), "/review");
-eq0("other hyphenated tags are stripped",
+eq("other hyphenated tags are stripped",
     cleanTitle("<system-reminder>x</system-reminder> fix the chart"), "x fix the chart");
-eq0("a pasted block's wrapper tag goes", cleanTitle('<pasted_content id="60bf"> # Plan'), "# Plan");
-eq0("ordinary titles are untouched, even with <b>", cleanTitle("fix <b> in the  table"), "fix <b> in the table");
-eq0("empty title stays empty", cleanTitle(undefined), "");
+eq("a pasted block's wrapper tag goes", cleanTitle('<pasted_content id="60bf"> # Plan'), "# Plan");
+eq("ordinary titles are untouched, even with <b>", cleanTitle("fix <b> in the  table"), "fix <b> in the table");
+eq("empty title stays empty", cleanTitle(undefined), "");
 report("cleaned title is still escaped where it lands",
        esc(cleanTitle('<command-name>/x"><img src=x onerror=1></command-name>')).indexOf("<img") < 0);
 
-function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); }
+function eq(name, got, want) { report(name, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); }
 
 /* ---------------- theme contrast (WCAG 2.x) ---------------- */
 // text tokens must clear 4.5:1 on every surface they are drawn on; control
@@ -233,6 +233,17 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
       if (t[k] && ratio(t[k], mix(t.bg, t[k], 0.10)) < 4.5) kbad.push(`${n} ${k} chip ${ratio(t[k], mix(t.bg, t[k], 0.10)).toFixed(2)}`);
   }
   report("step-kind chips and teal/violet >= 4.5:1 in every theme", !kbad.length, kbad.join("; "));
+  // desk · p3, Tasks › Conversation: text on its new washes (your messages: --accent 18% over --panel;
+  // the needs-you card: --wait 9% over --panel) clears WCAG AA in every theme
+  const wbad = [];
+  for (const [n, t] of Object.entries(THEMES)) {
+    const you = mix(t.panel, t.accent, 0.18), ask = mix(t.panel, t.wait || t.tool, 0.09);
+    if (ratio(t.fg, you) < 4.5) wbad.push(`${n} fg/your-message wash ${ratio(t.fg, you).toFixed(2)}`);
+    if (ratio(t.fg, ask) < 4.5) wbad.push(`${n} fg/needs-you card ${ratio(t.fg, ask).toFixed(2)}`);
+  }
+  report("the conversation's washes keep AA text contrast in every theme", !wbad.length, wbad.join("; "));
+  report("the washes in the stylesheet are the ones checked",
+         html.includes("color-mix(in srgb, var(--accent) 18%, var(--panel))") && html.includes("color-mix(in srgb, var(--wait) 9%, var(--panel))"));
   // dim line numbers on those tints fall to ~4.1:1 in three themes: the gutter must keep --panel
   report("review gutter keeps --panel under the line tints",
          /\.gdl \.ln \{[^}]*background:var\(--panel\)/.test(html));
@@ -294,7 +305,7 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
       i = k;
     }
   })(css.slice(css.indexOf(">") + 1), "");
-  report("duplicate CSS selectors do not grow (<= 87, now " + dup + ")", dup <= 87, dup + " later copies");
+  report("duplicate CSS selectors do not grow (<= 66, now " + dup + ")", dup <= 66, dup + " later copies");
 }
 
 /* Rebranding must not replace an existing user's chosen theme. */
@@ -336,9 +347,6 @@ const app = (0, eval)("(TM)=>{" +
 
 const mkTab = (id, cwd) => TM.terms.set(id,
   { id, cwd, fsPath: cwd, container: { style: {} }, term: { focus() {} } });
-
-const eq = (name, got, want) =>
-  report(name, got === want, `got ${got}, want ${want}`);
 
 const A = "/Users/x/proj-a", B = "/Users/x/proj-b";
 mkTab("a", A); mkTab("b", B);
@@ -866,26 +874,28 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
                {kind: "meta", sub: "summary"}, {kind: "assistant"}, {kind: "compact"}];
     eq("a boundary and its summary count as one compaction", E.filter(NAV.compact).length, 3);
 
-    const { chatOptsLabel } = (0, eval)("(() => { const lsGet = () => null;" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsLabel}; })()");
+    // CHAT_OPTS lifted with lsGet answering `saved` (the stored new-chat options, a JSON string or null)
+    const chatOptsWith = saved => (0, eval)("(() => { const lsGet = () => " + JSON.stringify(saved) + ";"
+      + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsLabel, chatOptsFor}; })()");
+    const { chatOptsLabel } = chatOptsWith(null);
     eq("chat options label", chatOptsLabel({model: "sonnet", effort: "high", permission_mode: "plan", worktree: true}),
        "Sonnet · high effort · plan first · worktree");
     eq("no options, no label", chatOptsLabel({}), "");
 
-    const { chatOptsFor } = (0, eval)("(() => { const lsGet = () => JSON.stringify({model: 'opus', worktree: true});" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsFor}; })()");
+    const { chatOptsFor } = chatOptsWith(JSON.stringify({model: "opus", worktree: true}));
     eq("a new chat gets the worktree option", JSON.stringify(chatOptsFor({})), '{"model":"opus","worktree":true}');
     eq("a task Ember starts with a prompt never gets a worktree", JSON.stringify(chatOptsFor({prompt: "fix it"})), '{"model":"opus"}');
 
     const { canAllow } = (0, eval)(slice('// "1" answers Yes only on a permission prompt', "// mcp__playwright__browser_click") + ";({canAllow})");
-    const { chatOptsFor: cof2 } = (0, eval)("(() => { const lsGet = () => JSON.stringify({permission_mode: 'bypassPermissions', model: 'opus'});" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsFor}; })()");
+    const { chatOptsFor: cof2 } = chatOptsWith(JSON.stringify({permission_mode: "bypassPermissions", model: "opus"}));
     eq("a task Ember starts never bypasses permissions", JSON.stringify(cof2({prompt: "review"})), '{"model":"opus"}');
-    const { chatOptsFor: cof3 } = (0, eval)("(() => { const lsGet = () => JSON.stringify({permission_mode: 'auto'});" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsFor}; })()");
+    const { chatOptsFor: cof3 } = chatOptsWith(JSON.stringify({permission_mode: "auto"}));
     eq("nor runs in auto or accept-edits mode", JSON.stringify(cof3({prompt: "review"})), "{}");
     eq("a new chat keeps the chosen mode", JSON.stringify(cof2({})), '{"permission_mode":"bypassPermissions","model":"opus"}');
-    const { reviewPrompt: rp2 } = (0, eval)(slice("const GD = {cwd: null", "async function openChanges") + ";({reviewPrompt})");
     report("review prompt drops control characters (no ESC typed into the terminal)",
-           !/[\x00-\x1f]/.test(rp2([{path: "new\ttab\n.txt", line: 1, side: "new", code: "\x1b[31mred\x1b[0m", text: "ok\ttab"}], "x", "/r\n")));
+           !/[\x00-\x1f]/.test(reviewPrompt([{path: "new\ttab\n.txt", line: 1, side: "new", code: "\x1b[31mred\x1b[0m", text: "ok\ttab"}], "x", "/r\n")));
     report("review prompt: the instruction comes before the comments (a cut prompt keeps it)",
-           /^Code review: 1 comment on the x in \/r\. Address each one/.test(rp2([{path: "a", line: 1, side: "new", code: "", text: "t"}], "x", "/r")));
+           /^Code review: 1 comment on the x in \/r\. Address each one/.test(reviewPrompt([{path: "a", line: 1, side: "new", code: "", text: "t"}], "x", "/r")));
     const bash = {tool: "Bash", brief: "make", open: 1};
     eq("Allow once when the hook and the transcript name the same call", canAllow({perm: true, tool: "Bash", pending: bash}), true);
     eq("never before the request is known", canAllow({perm: true, tool: "Bash"}), false);
@@ -990,7 +1000,6 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
     // Tasks › Changes: which group of the file list a changed path goes in
     const { chgKind } = (0, eval)(slice("// pure (tests/test_frontend.js lifts it): which group", "// an output in the centre of Changes")
       .replace(/^[^\n]*\n/, "") + ";({chgKind})");
-    const eq = (name, got, want) => report(name, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
     eq("a script is code", chgKind("R/02_build_panel.R"), "code");
     eq("a figure is an output", chgKind("figures/event_study.png"), "output");
     eq("a PDF is an output; a deck stays a file (its diff offers Preview as text and Output review)", chgKind("paper/main.pdf") + chgKind("talk.PPTX"), "outputcode");
@@ -999,26 +1008,7 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
     eq("a plan-like name elsewhere is code", chgKind("docs/planning.md"), "code");
   }
 
-  /* desk · p3 */
-  // Tasks › Conversation: text on its new washes (your messages: --accent 18% over --panel; the needs-you
-  // card: --wait 9% over --panel) clears WCAG AA in every theme
-  {
-    const THEMES = (0, eval)(slice("const THEMES = {", "const DEFAULT_THEME") + ";THEMES");
-    const lum = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
-      .map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-    const mix = (a, b, t) => "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t)
-      + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
-    const bad = [];
-    for (const [n, t] of Object.entries(THEMES)) {
-      const you = mix(t.panel, t.accent, 0.18), ask = mix(t.panel, t.wait || t.tool, 0.09);
-      if (ratio(t.fg, you) < 4.5) bad.push(`${n} fg/your-message wash ${ratio(t.fg, you).toFixed(2)}`);
-      if (ratio(t.fg, ask) < 4.5) bad.push(`${n} fg/needs-you card ${ratio(t.fg, ask).toFixed(2)}`);
-    }
-    report("the conversation's washes keep AA text contrast in every theme", !bad.length, bad.join("; "));
-    report("the washes in the stylesheet are the ones checked",
-           html.includes("color-mix(in srgb, var(--accent) 18%, var(--panel))") && html.includes("color-mix(in srgb, var(--wait) 9%, var(--panel))"));
-  }
+  /* desk · p3: the conversation's washes are checked with the other theme contrasts, above */
 
   console.log(fails ? `\n${fails} failed` : `\nall passed`);
   process.exit(fails ? 1 : 0);

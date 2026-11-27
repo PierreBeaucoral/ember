@@ -7,7 +7,6 @@ page that one task's handoff, conversation, agent and folder never leak into
 another's, and that all of it reads back the same after Ember restarts.
 """
 import json
-import os
 import subprocess
 import sys
 import time
@@ -15,7 +14,7 @@ import urllib.request
 
 import pytest
 
-from test_browser import ROOT, serve, page, _new_task, transcript  # noqa: F401 (page is a fixture)
+from test_browser import ROOT, serve, page, _new_task, show_task_list, transcript  # noqa: F401 (page is a fixture)
 
 
 @pytest.fixture
@@ -34,17 +33,12 @@ def ember():
 
 def restart(ember):
     """Stop the server and start server.py again with the same home, port and
-    environment as serve(), so the page keeps its origin (cookie, localStorage)."""
+    environment as serve() (its own env, fake binaries included), so the page keeps
+    its origin (cookie, localStorage)."""
     next(ember.pop("gen"), None)
-    home, port = ember["home"], ember["url"].rsplit(":", 1)[1]
-    b = home / "bin"
-    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "AppData"),
-               XDG_CONFIG_HOME=str(home / ".config"), CLAUDE_ROOT=str(home / ".claude"),
-               CLAUDE_BIN=str(b / "claude"), CODEX_BIN=str(b / "codex"), PI_BIN=str(b / "pi"),
-               MARKITDOWN_BIN=str(b / "markitdown"), CDL_UPDATES="0", CDL_IMPROVE="0", CDL_NO_OPEN="1",
-               CDL_VIZ_DIR=str(home / "viz"))
+    port = ember["url"].rsplit(":", 1)[1]
     p = subprocess.Popen([sys.executable, "-B", str(ROOT / "server.py"), "--port", port],
-                         env=env, cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                         env=ember["env"], cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     ember["proc"] = p
     for _ in range(100):
         try:
@@ -70,8 +64,7 @@ def open_task(page, tid, expect, timeout=20000):
     """Pick a task in the list and wait for its conversation to show `expect`.
     20 s by default: longer than one orphaned 15 s Codex long poll, which on
     WebKit can hold the page's requests back (see the xfail tests below)."""
-    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
-        page.locator("#tkListToggle").click()
+    show_task_list(page)
     page.locator(f'#tklist [data-task="{tid}"]').click()
     page.wait_for_function("([id, s]) => TK.cur && TK.cur.id === id && $('#tkconv').textContent.includes(s)",
                            arg=[tid, expect], timeout=timeout)
@@ -144,6 +137,9 @@ def test_two_tasks_stay_apart_through_a_handoff_task_switches_and_a_restart(page
     assert raw.read_bytes() == raw_before
     page.goto(ember["url"] + "/launch?k=" + ember["token"])
     page.wait_for_function("() => typeof AD !== 'undefined' && AD.list.length > 0")
+    # the launch opens a live session from Home (Alpha's Claude chat was written a minute ago): wait for
+    # that to land, or a Tasks screen picked meanwhile is left for the Workspace under the test
+    page.wait_for_function("() => HOME && !(HOME.continue && HOME.continue.live && state.layout === 'home')")
     page.evaluate("setLayout('task')")
     page.wait_for_selector(f'#tklist [data-task="{a}"]', state="attached")       # in the folded list
     assert {k: shape(t) for k, t in tasks(page).items()} == before
@@ -186,8 +182,7 @@ def test_a_pending_codex_approval_survives_switching_tasks(page, ember):
     _new_task(page, ember["home"] / "Alpha", "codex", "say hi")
     page.wait_for_function("() => /echo: say hi/.test($('#tkconv').textContent)", timeout=10000)
     assert "needs attention" in page.locator("#tkgroups").inner_text().lower()   # the server knows
-    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
-        page.locator("#tkListToggle").click()
+    show_task_list(page)
     page.locator(f'#tklist [data-task="{b}"]').click()
     page.wait_for_function("id => TK.cur.id === id", arg=b)
     page.locator(".tkask").wait_for(timeout=5000)
@@ -207,8 +202,7 @@ def test_switching_tasks_never_shows_the_previous_tasks_conversation(page, ember
     a, b = _two_codex_tasks(page, ember)                               # Beta on screen
     held = []
     page.route("**/api/task/messages*", lambda r: held.append(r))      # Alpha's read is slow
-    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
-        page.locator("#tkListToggle").click()
+    show_task_list(page)
     page.locator(f'#tklist [data-task="{a}"]').click()
     page.wait_for_function("id => TK.cur.id === id && /Alpha/.test($('#tkmeta').textContent)", arg=a)
     try:
@@ -241,14 +235,83 @@ def _work_profile_task(page, ember, folder):
     return t["id"]
 
 
-def test_a_claude_session_linked_under_another_profile_shows_its_conversation(page, ember):
-    _work_profile_task(page, ember, ember["home"] / "Alpha")
+def test_a_claude_session_of_another_profile_shows_its_conversation_and_a_send_starts_none(page, ember):
+    _work_profile_task(page, ember, ember["home"] / "Alpha")            # Alpha has a default-profile chat too
     assert "said under work" in page.locator("#tkconv").inner_text()
-
-
-def test_sending_to_a_claude_session_of_another_profile_does_not_start_a_new_one(page, ember):
     tid = _work_profile_task(page, ember, ember["home"] / "Gamma")      # no chat in the default profile
     page.evaluate("async () => { $('#tktext').value = 'carry on'; "
                   "await $('#tkcomposer').onsubmit(new Event('submit')); }")
     s = tasks(page)[tid]["sessions"]
     assert [(x["provider"], x["root"]) for x in s] == [("claude", str(ember["home"] / ".claude-work"))]
+
+
+# ---------------------------------------------------------------- Tasks is where you chat (2026-11-27)
+# Opening Tasks with no task open is a new chat: pick the project, type, send. The first
+# message makes the task (its title), the agent you picked leads it, and the folder is
+# remembered for the next chat. An existing task is a click away in the list.
+
+def test_opening_tasks_starts_a_chat_in_the_picked_project(page, ember):
+    alpha, beta = ember["home"] / "Alpha", ember["home"] / "Beta"
+    page.evaluate("cwd => api('/api/tasks', {cwd, brief: 'an older test chat'}).then(loadTasks)", str(alpha))
+    page.locator('#areatabs [data-area="tasks"]').click()
+    page.wait_for_function("() => TK.draft && !TK.cur && document.activeElement.id === 'tktext'")
+    assert page.locator("#tkin").is_visible()
+    assert page.locator("#tkfolder").input_value() == str(alpha)       # the newest project
+    assert page.locator("#tklist .tkrow", has_text="an older test chat").count() == 1   # one click away
+    page.locator("#tktext").fill("hello beta")
+    page.evaluate("loadTasks()")                                         # the 5 s poll keeps the draft
+    assert page.evaluate("!!TK.draft && !TK.cur")
+    assert page.locator("#tktext").input_value() == "hello beta"
+    page.locator("#tkfolder").select_option(str(beta))
+    assert len(tasks(page)) == 1                                         # choosing a folder creates no task
+    page.locator("#tktext").press("Enter")
+    page.wait_for_function("() => TK.cur && tkThreadOn() && /echo:[\\s\\S]*hello beta/.test($('#tkconv').textContent)"
+                           " && THR.th.runs.every(r => r.status !== 'running')", timeout=30000)
+    t = page.evaluate("({cwd: TK.cur.cwd, title: TK.cur.title, layout: state.layout, pane: TK.inPane,"
+                      " lead: roleOf(TK.cur).lead.agent, picker: !$('#tkin').hidden})")
+    assert t == {"cwd": str(beta), "title": "hello beta", "layout": "task", "pane": False, "lead": "claude", "picker": False}
+    assert page.locator('#tklist .tkrow[aria-current="true"]', has_text="hello beta").count() == 1
+    ran = (ember["home"] / "claude-headless-ran.json").read_text().strip().splitlines()
+    assert json.loads(ran[-1])["cwd"] == str(beta)                       # Claude ran in the picked folder
+
+
+def test_a_tasks_chat_keeps_its_agent_and_last_project_after_reload(page, ember):
+    beta = ember["home"] / "Beta"
+    page.locator('#areatabs [data-area="tasks"]').click()
+    page.locator("#tkto").click()
+    page.locator('[data-toa="claude"]').uncheck()
+    page.locator('[data-toa="codex"]').check()
+    page.locator("#tktodlg [data-tom=codex]:not([data-loading])").wait_for()
+    page.locator("#tktodone").click()
+    assert "Codex" in page.locator("#tktitle").inner_text()
+    page.locator("#tkfolder").select_option(str(beta))
+    page.locator("#tktext").fill("hello codex")
+    # A rejected first run leaves a retryable draft backed by the same task.
+    page.route("**/api/runs", lambda r: r.fulfill(status=503, json={"error": "test refusal"}), times=1)
+    page.locator("#tktext").press("Enter")
+    page.get_by_text("Not started: test refusal", exact=False).wait_for()
+    assert page.evaluate("!!TK.draft && !TK.cur")
+    assert page.locator("#tktext").input_value() == "hello codex"
+    created = tasks(page)
+    assert len(created) == 1
+    page.locator("#tktext").press("Enter")
+    page.wait_for_function("() => TK.cur && tkThreadOn() && /echo:.*hello codex/s.test($('#tkconv').textContent)"
+                           " && !TEAM.loading && TEAM.cat && TK.diffFor === TK.cur.id", timeout=30000)
+    assert page.evaluate("[TK.cur.id, roleOf(TK.cur).lead.agent, TK.cur.cwd]") == [next(iter(created)), "codex", str(beta)]
+    assert tasks(page).keys() == created.keys()
+    page.reload()
+    page.wait_for_function("() => typeof setArea === 'function' && state.projects && state.projects.length")
+    page.locator('#areatabs [data-area="tasks"]').click()
+    page.wait_for_function("() => TK.draft && !TK.cur")
+    assert page.locator("#tkfolder").input_value() == str(beta)          # the last folder you chatted in
+    assert page.evaluate("tkTo().targets[0].agent") == "claude"
+    # + in the list while a task is open: a new chat in that task's folder, To: back to the default
+    show_task_list(page)                                                 # Conversation: the list is behind ☰
+    page.locator("#tklist .tkrow", has_text="hello codex").click()
+    page.wait_for_function("() => TK.cur && TK.cur.title === 'hello codex' && tkThreadOn()"
+                           " && !TEAM.loading && TEAM.cat && TK.diffFor === TK.cur.id")
+    assert page.evaluate("tkTo().targets[0].agent") == "codex"
+    show_task_list(page)
+    page.locator("#tkNew").click()
+    page.wait_for_function("cwd => TK.draft && !TK.cur && $('#tkfolder').value === cwd", arg=str(beta))
+    assert page.evaluate("tkTo().targets[0].agent") == "claude"

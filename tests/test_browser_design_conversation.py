@@ -4,13 +4,12 @@ Run:  EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_desi
 Same harness as tests/test_browser.py. The task sidebar groups tasks and shows each
 agent's live state, the feed turns thread events (verdicts, comments, accepted outputs)
 into coordination rows, the change card opens Review changes, the paperclip attaches a
-file of the task's folder, and 900 px folds the sidebar into a drawer without overflow.
+file of the task's folder, a dropped file is copied in and attached, and 900 px folds the sidebar into a drawer without overflow.
 """
 import json
 import time
 
-from test_browser import ember, page  # noqa: F401 (fixtures)
-from test_browser_team import open_thread_task, send, settled
+from test_browser import ember, page, send, settled, thread_task  # noqa: F401 (fixtures)
 
 
 def to_task_view(page):
@@ -30,7 +29,7 @@ def append(page, ember, entries):
 
 
 def test_the_sidebar_groups_tasks_and_shows_each_agents_state(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     send(page, "@claude @opencode name three risks")
     settled(page, 3)
     to_task_view(page)
@@ -60,7 +59,7 @@ def test_the_sidebar_groups_tasks_and_shows_each_agents_state(page, ember):
 
 
 def test_thread_events_become_coordination_rows(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     to_task_view(page)
     run = page.evaluate("THR.th.runs[0].id")
     append(page, ember, [
@@ -90,10 +89,36 @@ def test_thread_events_become_coordination_rows(page, ember):
     assert items[:2] == ["Send on…", "Compare"] and "Copy the answer" in items
 
 
+def test_a_tool_call_opens_to_show_its_output_its_diff_and_its_file(page, ember):
+    alpha = ember["home"] / "Alpha"
+    (alpha / "a.py").write_text("new\n")
+    thread_task(page, alpha, stay_in_panes=True)
+    to_task_view(page)
+    run = page.evaluate("THR.th.runs[0].id")
+    append(page, ember, [{"kind": "reply", "run": run, "agent": "codex", "status": "done", "text": "done", "steps": [
+        {"kind": "command", "text": "ran make test", "status": "completed", "detail": "$ make test\n3 passed"},
+        {"kind": "files", "text": "a.py", "paths": ["a.py"], "status": "completed", "fmt": "diff",
+         "detail": "@@ a.py @@\n-old\n+new"},
+        {"kind": "Read", "text": "Read: notes", "status": "completed"}]}])   # nothing to show: stays a plain row
+    page.wait_for_function("() => $('#tkconv .cvstep.has')", timeout=10000)
+    card = page.locator(f"#run-{run}")
+    card.locator("details.cvused > summary").click()
+    steps = card.locator("details.cvused .cvstep.has")
+    assert steps.count() == 2 and card.locator("details.cvused .cvstep:not(.has)").count() == 1
+    steps.nth(0).locator("summary").click()
+    assert "3 passed" in steps.nth(0).locator("pre").inner_text()
+    steps.nth(1).locator("summary").click()
+    assert steps.nth(1).locator(".diff .add").inner_text() == "+new"
+    assert steps.nth(1).locator(".diff .del").inner_text() == "-old"
+    steps.nth(1).locator("[data-file]").click()                              # relative to the run's folder
+    page.wait_for_function("p => ($('#fsframe').src || '').includes(encodeURIComponent(p))", arg=str(alpha / "a.py"),
+                           timeout=10000)
+
+
 def test_the_change_card_opens_review_changes(page, ember):
     alpha = ember["home"] / "Alpha"
     (alpha / "notes.md").write_text("one\n")
-    open_thread_task(page, alpha)
+    thread_task(page, alpha, stay_in_panes=True)
     to_task_view(page)
     (alpha / "notes.md").write_text("one\ntwo\n")
     page.evaluate("tkSummary()")
@@ -112,7 +137,7 @@ def test_the_change_card_opens_review_changes(page, ember):
 def test_the_paperclip_attaches_a_file_of_the_task_folder_and_sends_it(page, ember):
     alpha = ember["home"] / "Alpha"
     (alpha / "brief.md").write_text("the brief\n")
-    open_thread_task(page, alpha)
+    thread_task(page, alpha, stay_in_panes=True)
     to_task_view(page)
     page.locator("#tkclip").click()
     page.locator("#menu [role=menuitem]", has_text="brief.md").click()
@@ -129,8 +154,36 @@ def test_the_paperclip_attaches_a_file_of_the_task_folder_and_sends_it(page, emb
     assert "read this" in page.locator("#tkconv .thmsg").last.inner_text()
 
 
+DROP = """([name, size]) => {
+  const dt = new DataTransfer();
+  dt.items.add(new File([size ? new Uint8Array(size) : "hello"], name, {type: "text/plain"}));
+  return dt;
+}"""
+
+
+def test_a_file_dropped_on_the_composer_is_copied_in_and_attached(page, ember):
+    alpha = ember["home"] / "Alpha"
+    thread_task(page, alpha, stay_in_panes=True)
+    to_task_view(page)
+    form = page.locator("#tkcomposer")
+    form.dispatch_event("dragenter", {"dataTransfer": page.evaluate_handle(DROP, ["notes.txt", 0])})
+    assert "dropping" in form.get_attribute("class")                         # the drop target shows
+    form.dispatch_event("drop", {"dataTransfer": page.evaluate_handle(DROP, ["notes.txt", 0])})
+    page.wait_for_selector("#tkattach .attachment")
+    saved = alpha / ".ember-attachments" / "notes.txt"
+    assert saved.read_text() == "hello"
+    assert f"Attached: {saved}" in page.locator("#tktext").input_value()
+    assert "dropping" not in form.get_attribute("class")
+    # over 20 MB: refused in the page, nothing sent, nothing attached
+    form.dispatch_event("drop", {"dataTransfer": page.evaluate_handle(DROP, ["big.bin", 21 * 1024 * 1024])})
+    page.wait_for_selector(".toast[data-kind=err]", timeout=5000)
+    assert "over 20 MB" in page.locator(".toast[data-kind=err]").last.inner_text()
+    assert page.locator("#tkattach .attachment").count() == 1
+    assert not (alpha / ".ember-attachments" / "big.bin").exists()
+
+
 def test_900px_folds_the_sidebar_into_a_drawer_without_overflow(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     page.set_viewport_size({"width": 900, "height": 700})
     to_task_view(page)
     assert not page.locator("#tklist").is_visible()
@@ -144,8 +197,7 @@ def test_900px_folds_the_sidebar_into_a_drawer_without_overflow(page, ember):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.evaluate("$('#tkmain').scrollWidth <= $('#tkmain').clientWidth")
     # Pause folds into More when the top bar is narrow, and stays reachable
-    page.set_viewport_size({"width": 1440, "height": 900})
-    page.evaluate("$('#gd').classList.add('docked'); document.body.classList.add('tk-review')")
+    page.set_viewport_size({"width": 660, "height": 800})       # the header's container is under 680px
     page.wait_for_function("() => !$('#tkPause').offsetParent")
     page.locator("#tkMore").click()
     page.locator("#menu [role=menuitem]", has_text="Pause").click()

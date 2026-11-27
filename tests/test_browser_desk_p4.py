@@ -8,14 +8,9 @@ Request changes writes code comments and figure pins into one message to the age
 revision, Accept revision resolves the threads and accepts the outputs, Hand over opens its sheet.
 """
 import json
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_browser import ember, page, png_with_box  # noqa: F401,E402 (fixtures)
-from test_browser_design_review import comments, git, thread_task  # noqa: E402
-
-NO_OVERFLOW = "() => document.documentElement.scrollWidth <= innerWidth"
+from test_browser import NO_OVERFLOW, ember, page, git, git_repo, pin, png_with_box, thread_task  # noqa: F401 (fixtures)
+from test_browser_design_review import comments
 
 
 def _changeset(page, ember):
@@ -23,22 +18,16 @@ def _changeset(page, ember):
     repo = ember["home"] / "Paper"
     (repo / "R").mkdir(parents=True)
     (repo / ".claude").mkdir()
-    git(repo, "init", "-q"); git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t")
     (repo / "R" / "panel.R").write_text("panel <- aid\n")
     (repo / "fig.png").write_bytes(png_with_box(120, 80))
     (repo / ".claude" / "plan.md").write_text("- [ ] build the panel\n- [ ] draw the figure\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "base")
+    git_repo(repo)
     thread_task(page, repo, "Keep never-treated donors\n@write R/panel.R: panel <- keep(aid)\\n")
     (repo / "fig.png").write_bytes(png_with_box(120, 80, (20, 20, 60, 50)))
     (repo / ".claude" / "plan.md").write_text("- [x] build the panel\n- [ ] draw the figure\n")
     page.evaluate("setScreen('review')")
     page.wait_for_function("() => $('#gd').open && GD.data && GD.data.files.length === 3")
     return repo
-
-
-def _pin(page, fx=0.5, fy=0.5):
-    box = page.locator("#rvlayer").bounding_box()
-    page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
 
 
 def test_one_changeset_lists_code_outputs_and_plan_and_shows_a_figure_in_the_centre(page, ember):
@@ -59,7 +48,7 @@ def test_one_changeset_lists_code_outputs_and_plan_and_shows_a_figure_in_the_cen
     assert page.locator("#scr-output").is_visible() and page.locator("#gdfiles").is_visible()
     assert page.locator("#gddiff").is_hidden() and page.locator("#chgbar").is_visible()
     assert files.locator("[role=option][data-out]").get_attribute("aria-selected") == "true"
-    _pin(page, 0.3, 0.4)
+    pin(page, 0.3, 0.4)
     page.keyboard.type("label the axis")
     page.wait_for_function("() => $('#rvsaved').textContent === 'saved'", timeout=5000)
     page.wait_for_function("() => $('#gdchanges').textContent === 'Request changes (1)'")
@@ -154,6 +143,7 @@ def test_the_output_screen_with_nothing_to_show_never_leaves_an_empty_frame(page
     page.evaluate("setScreen('output')")                                     # the rail, no file
     page.wait_for_function("() => !$('#gd').open && $('#orEmpty').offsetParent")
     assert "No output open" in page.locator("#orEmpty").inner_text()
+    assert page.locator("#reviewview").is_hidden()
     page.evaluate("setScreen('review')")
     page.wait_for_function("() => $('#gd').open && $('#gd').parentElement.id === 'scr-review' && GD.data")
     page.evaluate("setScreen('output', {path: %s})" % json.dumps(str(repo / "gone.png")))   # a file that does not load

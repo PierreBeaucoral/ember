@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = os.environ.get("FAKE_OPENCODE_VERSION", "1.19.6")
 PASSWORD = os.environ.get("OPENCODE_SERVER_PASSWORD")
-ROUTES = ["/global/health", "/global/event", "/session", "/session/{sessionID}/message",
+ROUTES = ["/global/health", "/global/event", "/session", "/experimental/session", "/session/{sessionID}/message",
           "/session/{sessionID}/prompt_async", "/session/{sessionID}/abort",
           "/permission", "/permission/{requestID}/reply", "/config/providers"]
 ids = itertools.count(1)
@@ -32,10 +32,19 @@ sessions = {}           # id -> {"info": session, "messages": [{info, parts}]}
 perms = {}              # id -> [request, threading.Event, reply]
 subs = []               # queues of the open event streams
 hold = threading.Event()
+last_update = 0
 
 
 def nid(prefix):
     return f"{prefix}_{next(ids):04d}"
+
+
+def updated_ms():
+    """Keep the fake's timestamp cursor unambiguous, even for simultaneous sessions."""
+    global last_update
+    with lock:
+        last_update = max(last_update + 1, time.time_ns() // 1_000_000)
+        return last_update
 
 
 def emit(directory, type_, props):
@@ -53,16 +62,20 @@ def turn(sid, directory, text, system=None):
 
 def _turn(sid, directory, text, system=None):
     s = sessions[sid]
+    model = s["info"].get("model", {})
+    # The existing fixtures report the fake Ollama model for non-z.ai turns.
+    if model.get("providerID") != "zai-coding-plan":
+        model = {"providerID": "ollama", "id": "qwen-fake"}
     emit(directory, "session.status", {"sessionID": sid, "status": {"type": "busy"}})
     # "system": what the prompt carried, kept on the message for the tests to read back
     user = {"info": {"id": nid("msg"), "sessionID": sid, "role": "user", "time": {"created": 1},
-                     "agent": "build", "model": {"providerID": "ollama", "modelID": "qwen-fake"}, "system": system},
+                     "agent": "build", "model": {"providerID": model["providerID"], "modelID": model["id"]}, "system": system},
             "parts": [{"id": nid("prt"), "type": "text", "text": text}]}
     s["messages"].append(user)
     emit(directory, "message.updated", {"sessionID": sid, "info": user["info"]})
     emit(directory, "message.part.updated", {"sessionID": sid, "part": user["parts"][0], "time": 1})
     msg = {"info": {"id": nid("msg"), "sessionID": sid, "role": "assistant", "time": {"created": 2},
-                    "providerID": "ollama", "modelID": "qwen-fake", "mode": "build", "agent": "build"},
+                    "providerID": model["providerID"], "modelID": model["id"], "mode": "build", "agent": "build"},
            "parts": []}
     s["messages"].append(msg)
     reply = "echo: " + text
@@ -110,11 +123,13 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def reply(self, code, obj=None):
+    def reply(self, code, obj=None, *, cursor=None):
         data = b"" if obj is None else json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        if cursor is not None:
+            self.send_header("x-next-cursor", str(cursor))
         self.end_headers()
         self.wfile.write(data)
 
@@ -144,13 +159,22 @@ class H(BaseHTTPRequestHandler):
         if method == "POST" and u.path == "/fake/release":
             hold.clear()
             return self.reply(200, True)
+        if method == "GET" and u.path == "/experimental/session":
+            cursor = int(q["cursor"]) if "cursor" in q else None
+            limit = int(q.get("limit", 100))
+            records = [s["info"] for s in list(sessions.values())]
+            records = [s for s in records if cursor is None or s["time"]["updated"] < cursor]
+            records.sort(key=lambda s: s["time"]["updated"], reverse=True)
+            nxt = records[limit - 1]["time"]["updated"] if len(records) > limit else None
+            return self.reply(200, records[:limit], cursor=nxt)
         if u.path == "/session":
             if method == "GET":
                 return self.reply(200, [s["info"] for s in sessions.values() if s["info"]["directory"] == d])
             sid = nid("ses")
+            now = updated_ms()
             sessions[sid] = {"info": {"id": sid, "slug": "fake", "projectID": "global", "directory": d,
                                       "title": body.get("title") or "New session", "version": VERSION,
-                                      "time": {"created": 1, "updated": 1}}, "messages": [],
+                                      "time": {"created": now, "updated": now}}, "messages": [],
                             "busy": threading.Lock()}
             emit(d, "session.created", {"sessionID": sid, "info": sessions[sid]["info"]})
             return self.reply(200, sessions[sid]["info"])
@@ -163,6 +187,9 @@ class H(BaseHTTPRequestHandler):
             if method == "POST" and parts[2] == "prompt_async":
                 s["aborted"] = False
                 text = " ".join(p.get("text", "") for p in body.get("parts") or [])
+                if body.get("model"):
+                    s["info"]["model"] = {"providerID": body["model"]["providerID"], "id": body["model"]["modelID"]}
+                s["info"]["time"]["updated"] = updated_ms()
                 s["agent"] = body.get("agent")          # "plan" (read-only) or "build", read back by tests
                 threading.Thread(target=turn, args=(sid, d, text, body.get("system")), daemon=True).start()
                 return self.reply(204)

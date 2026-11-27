@@ -885,17 +885,6 @@ def build_graph(root, changed=None, scope="project", max_files=4000, max_bytes=4
     return _populate(graph, nodes, sorted(edges))
 
 
-def graph_for_files(root, paths) -> dict:
-    """Return the induced project graph for paths and their immediate neighbours."""
-    graph = build_graph(root)
-    edges = [(edge["from"], edge["to"], edge["rel"]) for edge in graph["edges"]]
-    seeds = {_relative(path) for path in paths}
-    visible = _neighbourhood(seeds, edges)
-    nodes = {node["id"]: node for node in graph["nodes"] if node["id"] in visible}
-    graph["edges"] = []
-    return _populate(graph, nodes, edges)
-
-
 def _main():
     """Print a project or task graph as JSON."""
     parser = argparse.ArgumentParser(description=__doc__)

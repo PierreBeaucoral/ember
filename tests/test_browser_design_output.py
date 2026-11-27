@@ -2,20 +2,20 @@
 
 Run:  EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_design_output.py
 Same harness as tests/test_browser.py. A figure opens on the screen with its pins,
-a reply and Accept output (which resolves the comments on disk); a PDF gets a page
-strip and page navigation; a deck shows as slides through LibreOffice (the fake
+a reply and Accept output (which resolves the comments on disk); a PDF draws every page
+(the vendored pdf.js and its codecs) and gets a page strip and page navigation; a deck shows as slides through LibreOffice (the fake
 tests/fake_soffice.py) or, without it, as text with a card to install it; Versions
 lists the task's start and a run's copy; the drawer folds; 900 x 700 does not scroll
 sideways.
 """
+import base64
 import json
 import os
 import sys
 
 import pytest
 
-from test_browser import BROWSERS, ROOT, _page, ember, page, png_with_box, serve  # noqa: F401
-from test_browser_pdf import four_page_pdf
+from test_browser import BROWSERS, ROOT, _page, ember, page, pin, png_with_box, serve  # noqa: F401
 
 
 def _open(page, path):
@@ -23,9 +23,62 @@ def _open(page, path):
     page.wait_for_selector("#reviewview", state="visible")
 
 
-def _pin(page, fx=0.5, fy=0.5):
-    box = page.locator("#rvlayer").bounding_box()
-    page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+# an 8x8 green JPEG 2000 codestream (sips' JP2 with its ICC box stripped)
+J2K = ("/0//UQAvAAAAAAAIAAAACAAAAAAAAAAAAAAACAAAAAgAAAAAAAAAAAADBwEBBwEBBwEB/1IADAAAAAEB"
+       "BQQEAAD/XAAjIncedup26na8bwBvAG7iZ0xnTGdkUANQA1BFV9JX0ldh/2QAEQABS2FrYWR1LXY1Lj"
+       "IuMf+QAAoAAAAAACwAAf+Tw+MCB8+8CAc9z+wGBY5ogICAgICAgICAgICAgICA/9k=")
+
+
+def four_page_pdf():
+    """Red, blue, a CCITT G4 image (black) and a JPX image (green), each filling
+    its page, so a page that failed to draw stays white. Stdlib only."""
+    def stream(d, data):
+        return b"<<%s/Length %d>>stream\n" % (d, len(data)) + data + b"\nendstream"
+    img = b"/Type/XObject/Subtype/Image/Width 8/Height 8"
+    # G4 of an all-white 8x8 image (one V0 per row, then EOFB), drawn inverted
+    ccitt = stream(img + b"/ColorSpace/DeviceGray/BitsPerComponent 1/Decode[1 0]"
+                   b"/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8/Rows 8>>",
+                   b"\xff\x00\x10\x01")
+    jpx = stream(img + b"/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/JPXDecode",
+                 base64.b64decode(J2K))
+    draws = [(b"1 0 0 rg 0 0 300 300 re f", None), (b"0 0 1 rg 0 0 300 300 re f", None),
+             (b"q 300 0 0 300 0 0 cm /Im Do Q", ccitt), (b"q 300 0 0 300 0 0 cm /Im Do Q", jpx)]
+    objs, kids = [b"<</Type/Catalog/Pages 2 0 R>>", None], []
+    for content, image in draws:
+        n = len(objs) + 1                       # this page's object number
+        res = b"<</XObject<</Im %d 0 R>>>>" % (n + 2) if image else b"<<>>"
+        objs += [b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Resources %s/Contents %d 0 R>>"
+                 % (res, n + 1), stream(b"", content)] + ([image] if image else [])
+        kids.append(b"%d 0 R" % n)
+    objs[1] = b"<</Type/Pages/Kids[%s]/Count %d>>" % (b" ".join(kids), len(kids))
+    out, offs = b"%PDF-1.5\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offs)
+    return out + b"trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+
+
+# the colour covering most of the drawn page: r, b, k(black), g, or null
+COLOUR = """() => {
+  const i = $('#rvimg');
+  if(!i.complete || !i.naturalWidth) return null;
+  const c = document.createElement('canvas');
+  c.width = i.naturalWidth; c.height = i.naturalHeight;
+  const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height).data, n = {r: 0, b: 0, k: 0, g: 0};
+  for(let p = 0; p < d.length; p += 4){
+    const [R, G, B] = [d[p], d[p + 1], d[p + 2]];
+    if(R > 200 && G < 60 && B < 60) n.r++;
+    else if(B > 200 && R < 60 && G < 60) n.b++;
+    else if(G > 150 && R < 60 && B < 60) n.g++;
+    else if(R < 40 && G < 40 && B < 40) n.k++;
+  }
+  const [k, v] = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+  return v > d.length / 4 / 2 ? k : null;
+}"""
 
 
 def test_a_figure_opens_on_the_screen_takes_pins_and_accept_resolves_them(page, ember):
@@ -40,7 +93,7 @@ def test_a_figure_opens_on_the_screen_takes_pins_and_accept_resolves_them(page, 
     assert page.locator("#orBackLabel").inner_text() == "Back to the panes"
     assert page.locator("#orThumbs .or-thumb").count() == 1            # a figure: one thumbnail
     assert page.locator("#orFormat").is_hidden()                       # no format switch that does nothing
-    _pin(page, 0.7, 0.3)
+    pin(page, 0.7, 0.3)
     page.keyboard.type("larger axis labels")
     page.wait_for_function("() => $('#rvsaved').textContent === 'saved'", timeout=5000)
     assert page.locator("#rvlayer .rvmark").count() == 1
@@ -66,21 +119,33 @@ def test_a_figure_opens_on_the_screen_takes_pins_and_accept_resolves_them(page, 
     assert page.evaluate("state.layout") == "workspace"
 
 
-def test_a_pdf_has_a_page_strip_and_page_navigation(page, ember):
+def test_a_pdf_draws_every_page_and_has_a_page_strip_and_page_navigation(page, ember):
+    """The vendored pdf.js draws every page, including the image codecs pdf.js 6 loads as separate
+    files (CCITT and JBIG2 from jbig2.wasm, JPEG 2000 from openjpeg.wasm), under the page's CSP."""
     pdf = ember["home"] / "Beta" / "doc.pdf"
     pdf.write_bytes(four_page_pdf())
+    logs, bad = [], []
+    page.on("console", lambda m: logs.append(f"{m.type}: {m.text}"))
+    page.on("response", lambda r: bad.append(f"{r.status} {r.url}")
+            if "/vendor/" in r.url and r.status != 200 else None)
     _open(page, pdf)
     page.wait_for_function("() => $('#rvpage').textContent === 'p. 1 / 4'", timeout=10000)
+    page.wait_for_function(f"() => ({COLOUR})() === 'r'", timeout=10000)
     assert page.locator("#orStripLabel").inner_text().lower() == "pages"
     assert page.locator("#orThumbs .or-thumb").count() == 4
     page.wait_for_function("() => document.querySelector('#orThumbs .or-thumb canvas')", timeout=10000)
+    page.locator("#rvnext").click()
+    page.wait_for_function("() => $('#rvpage').textContent === 'p. 2 / 4'", timeout=10000)
+    page.wait_for_function(f"() => ({COLOUR})() === 'b'", timeout=10000)
     page.get_by_role("button", name="Page 3", exact=True).click()
     page.wait_for_function("() => $('#rvpage').textContent === 'p. 3 / 4'", timeout=10000)
+    page.wait_for_function(f"() => ({COLOUR})() === 'k'", timeout=10000)          # CCITT
     page.locator("#rvnext").click()
     page.wait_for_function("() => $('#rvpage').textContent === 'p. 4 / 4'", timeout=10000)
+    page.wait_for_function(f"() => ({COLOUR})() === 'g'", timeout=10000)          # JPEG 2000
     assert page.locator("#orThumbs .or-thumb[data-page='4']").get_attribute("aria-current") == "page"
     assert page.locator("#rvnext").is_disabled()
-    _pin(page)
+    pin(page)
     page.keyboard.type("on the last page")
     page.wait_for_function("() => $('#rvsaved').textContent === 'saved'", timeout=5000)
     assert page.locator("#orThumbs .or-thumb[data-page='4'] em").inner_text() == "1"
@@ -90,6 +155,11 @@ def test_a_pdf_has_a_page_strip_and_page_navigation(page, ember):
     assert "4 pages" in page.locator("#orCapText").inner_text()
     saved = json.loads((pdf.parent / ".review" / "doc.pdf.json").read_text())
     assert [(c["page"], c["text"]) for c in saved["comments"]] == [(4, "on the last page")]
+    assert not bad, bad
+    # a refused module worker makes pdf.js fall back to a "fake worker" quietly
+    noise = [m for m in logs if m.startswith("error") or any(
+        s in m for s in ("Content Security Policy", "Refused", "fake worker", "Warning"))]
+    assert not noise, noise
 
 
 @pytest.fixture(params=[True, False], ids=["libreoffice", "no-libreoffice"])
@@ -168,13 +238,16 @@ def test_versions_lists_the_task_start_and_a_runs_copy(page, ember):
     page.locator("#rvclose").click()
     page.wait_for_selector("#reviewview", state="hidden")
     # back in the Session pane the review was opened from, with the task's chat reloaded there
-    page.wait_for_function("() => state.layout !== 'task' && TK.inPane && tkThreadOn() && THR.th && $('#tktext').offsetWidth > 0")
-    page.wait_for_timeout(300)
+    # (openTask's last step focuses the title: the chat has finished loading there)
+    page.wait_for_function("() => state.layout !== 'task' && TK.inPane && tkThreadOn() && THR.th && $('#tktext').offsetWidth > 0"
+                           " && document.activeElement.id === 'tktitle'")
     page.locator("#tktext").fill("@write fig.png: v3")
     page.locator("#tktext").press("Enter")
     page.wait_for_function("() => /echo: @write fig.png/.test($('#tkconv').textContent) && THR.th.runs.length === 2"
                            " && THR.th.runs.every(r => r.status !== 'running')", timeout=20000)
-    page.wait_for_timeout(500)                       # the run's end hooks
+    # the run's end hooks (after its reply is in the thread) keep the agent's copy
+    page.wait_for_function("p => api(`/api/versions?task=${TK.cur.id}&path=${encodeURIComponent(p)}`)"
+                           ".then(d => d.versions.some(v => v.by === 'codex'))", arg=str(fig), timeout=10000)
     fig.write_bytes(png_with_box(60, 40, (5, 5, 15, 15)))   # by hand: no version of its own
     _open(page, fig)
     page.get_by_role("tab", name="Versions").click()
@@ -220,7 +293,7 @@ def test_the_drawer_folds_and_900_by_700_does_not_scroll_sideways(page, ember):
     assert page.locator("#orStrip").is_hidden() and page.locator("#orPageSel").is_visible()
     page.locator("#orPageSel").select_option("2")
     page.wait_for_function("() => $('#rvpage').textContent === 'p. 2 / 4'", timeout=10000)
-    _pin(page)                                       # a new comment opens the drawer on it
+    pin(page)                                       # a new comment opens the drawer on it
     page.keyboard.type("narrow")
     assert page.locator("#orDrawer").is_visible()
     assert page.evaluate("getComputedStyle($('#orDrawer')).position") == "absolute"
@@ -246,9 +319,3 @@ def test_other_screens_open_a_file_with_set_screen_and_leaving_keeps_the_panes_c
     page.evaluate("tkDraftChat('codex', %s)" % json.dumps(str(ember["home"] / "Beta")))
     assert page.locator("#tktext").is_visible()
 
-
-def test_the_rail_with_no_file_lists_outputs_to_open(page, ember):
-    page.evaluate("setScreen('output')")
-    page.wait_for_selector("#orEmpty", state="visible")
-    assert "No output open" in page.locator("#orEmpty").inner_text()
-    assert page.locator("#reviewview").is_hidden()

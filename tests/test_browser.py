@@ -87,7 +87,8 @@ def serve(setup=None):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "AppData"),
-               XDG_CONFIG_HOME=str(home / ".config"), CLAUDE_ROOT=str(claude),
+               XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local" / "share"),
+               CLAUDE_ROOT=str(claude),
                CLAUDE_BIN=str(fake), CODEX_BIN=str(codex), PI_BIN=str(pi), MARKITDOWN_BIN=str(markitdown),
                OPENCODE_BIN=str(opencode), LMS_BIN=str(ROOT / "tests" / "fake_lms.py"),
                FAKE_LMS_STATE=str(home / "lms.json"),
@@ -108,7 +109,7 @@ def serve(setup=None):
     if not token:
         p.kill()
         pytest.fail("server did not start: " + p.stderr.read().decode()[-2000:])
-    yield {"home": home, "url": f"http://127.0.0.1:{port}", "token": token, **extra}
+    yield {"home": home, "url": f"http://127.0.0.1:{port}", "token": token, "env": env, **extra}
     p.terminate()
     p.wait(timeout=10)
 
@@ -123,24 +124,55 @@ def page(request, ember):
     yield from _page(request.param, ember)
 
 
+_PW = {}          # one Playwright driver, and one browser per engine, for the whole run
+
+
+def browser(engine):
+    """The run's browser for `engine`, started on first use (conftest.py stops them at the end).
+    Each test still gets its own context (_page), server and home."""
+    if "pw" not in _PW:
+        _PW["pw"] = sync_api.sync_playwright().start()
+    b = _PW.get(engine)
+    if b is None or not b.is_connected():          # a crashed browser is not shared on
+        b = _PW[engine] = getattr(_PW["pw"], engine).launch()
+    return b
+
+
+def stop_browsers():
+    pw = _PW.pop("pw", None)
+    for b in _PW.values():
+        b.close()
+    _PW.clear()
+    if pw:
+        pw.stop()
+
+
+def missing_addons(ember):
+    """What the page's missingIds() gives for this home (index.html: not installed, not an agent,
+    sorted, joined): the launch-time add-ons dialog stays shut for exactly this set."""
+    req = urllib.request.Request(ember["url"] + "/api/addons", headers={"X-Devtools-Token": ember["token"]})
+    addons = json.loads(urllib.request.urlopen(req, timeout=30).read())["addons"]
+    return ",".join(sorted(a["id"] for a in addons if not a.get("installed") and not a.get("agent")))
+
+
 def _page(engine, ember):
-    with sync_api.sync_playwright() as pw:
-        browser = getattr(pw, engine).launch()
-        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
-        pg = ctx.new_page()
-        errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
+    ctx = browser(engine).new_context(viewport={"width": 1440, "height": 900})
+    # before the page's own script, and only while unset (a value a test or the page writes stays):
+    # full mode, the tour seen, and the launch-time add-ons dialog silenced for this home's missing set
+    seed = {"ember-simple": "0", "ember-tour-seen": "1", "cdl-addons-quiet": missing_addons(ember)}
+    ctx.add_init_script("(s => { try { for (const k in s) if (localStorage.getItem(k) === null) localStorage.setItem(k, s[k]); }"
+                        " catch (e) {} })(%s)" % json.dumps(seed))       # (about:blank has no localStorage)
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    try:
         pg.goto(ember["url"] + "/launch?k=" + ember["token"])
-        pg.evaluate("localStorage.setItem('ember-simple', '0'); localStorage.setItem('ember-tour-seen', '1')")
-        pg.wait_for_function("() => typeof AD !== 'undefined' && AD.list.length > 0")
-        # silence the launch-time add-ons dialog for this home's missing set
-        pg.evaluate("localStorage.setItem('cdl-addons-quiet', missingIds())")
-        pg.reload()
         pg.evaluate("setLayout('home')")
         pg.wait_for_selector("#hfolder")
         yield pg
-        browser.close()
-        assert not errors, errors
+    finally:
+        ctx.close()
+    assert not errors, errors
 
 
 def test_home_refresh_keeps_the_chosen_folder_focus_and_options(page, ember):
@@ -257,17 +289,82 @@ def test_two_tabs_on_one_review_conflict_instead_of_overwriting(page, ember):
     other.wait_for_selector("#reviewview", state="hidden")
 
 
+def open_brief_sheet(page):
+    """The New task sheet (folder, agent, model, brief): ⋯ → New task with a brief… (+ is a new chat)."""
+    page.locator("#tkWsMore").click()
+    page.locator("#menu [role=menuitem]", has_text="New task with a brief").click()
+    page.wait_for_selector("#tknew", state="visible")
+
+
 def _new_task(page, folder, agent, brief):
     page.evaluate("setLayout('task')")
-    if not page.locator("#tkNew").is_visible():                       # compact: the list is folded
+    if not page.locator("#tkWsMore").is_visible():                    # compact: the list is folded
         page.locator("#tkListToggle").click()
-    page.locator("#tkNew").click()
+    open_brief_sheet(page)
     page.locator("#tknpath").fill(str(folder))
     page.locator("#tknagent").select_option(agent)
     page.locator("#tknbrief").fill(brief)
     assert str(folder) in page.locator("#tknwhere").inner_text()       # shown before launch
     page.locator("#tkngo").click()
     page.wait_for_selector("#tknew", state="hidden")
+
+
+# ---- helpers the browser test files share
+
+def git(repo, *a):
+    return subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def git_repo(repo):
+    """`repo` (made if needed) as a Git repository with everything in it committed."""
+    Path(repo).mkdir(parents=True, exist_ok=True)
+    git(repo, "init", "-q"); git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t")
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "start")
+
+
+def show_task_list(page):
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
+
+
+def send(page, text):
+    page.locator("#tktext").fill(text)
+    page.locator("#tktext").press("Enter")
+
+
+def settled(page, n, timeout=30000):
+    page.wait_for_function(f"() => THR.th && THR.th.runs.length >= {n} && THR.th.runs.every(r => r.status !== 'running')",
+                           timeout=timeout)
+
+
+def thread_task(page, folder, text="hello", stay_in_panes=False):
+    """A Codex thread task in `folder` whose first message is `text` (the fake Codex runs @write lines),
+    once its run has ended; then on the task screen, unless it stays in the Session pane it started in."""
+    page.evaluate("setLayout('panes')")
+    page.evaluate("tkDraftChat('codex', %s)" % json.dumps(str(folder)))
+    send(page, text)
+    page.wait_for_function("t => tkThreadOn() && $('#tkconv').textContent.includes(t) && THR.th.runs.length"
+                           " && THR.th.runs.every(r => r.status !== 'running')", arg=text.split("\n")[0], timeout=20000)
+    if not stay_in_panes:
+        page.evaluate("setLayout('task')")
+        page.wait_for_function("() => state.layout === 'task' && TK.cur && !TK.inPane")
+
+
+def pin(page, fx=0.5, fy=0.5):
+    """A click on the review's marks layer at a fraction of its box: a new pin there."""
+    box = page.locator("#rvlayer").bounding_box()
+    page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+
+
+def mcp_run(ember, **body):
+    """POST /api/mcp/run as an agent does (ember_mcp.py): its own token, from the MCP config Ember
+    wrote for the Codex run started before."""
+    cfg = next(ember["home"].rglob("mcp/codex-*.json"))
+    env = json.loads(cfg.read_text())["mcpServers"]["ember"]["env"]
+    req = urllib.request.Request(ember["url"] + "/api/mcp/run", method="POST",
+                                 data=json.dumps(dict(body, task=env["EMBER_TASK"])).encode(),
+                                 headers={"Content-Type": "application/json", "X-Ember-Run-Token": env["EMBER_RUN_TOKEN"]})
+    return json.loads(urllib.request.urlopen(req, timeout=30).read())
 
 
 def test_a_codex_task_in_a_plain_folder_asks_then_answers_and_reviews(page, ember):
@@ -599,31 +696,19 @@ def test_usage_shows_claude_and_codex_and_the_meter_follows_the_agent(page, embe
     assert not page.locator("#tnUsageT").inner_text().startswith("Codex")
 
 
-# ---- Phase 5: the same flow on three kinds of work, in a plain folder and in a Git repo.
-# The agent is the fake Codex making real edits ("@write"); Ember's side is real:
-# task, Review changes, a line comment into the composer, a second turn, handoff.
-WORKFLOWS = {
-    "research": ({"analysis.R": "x <- read.csv('data.csv')\nmean(x$y)\n", "data.csv": "y\n1\n2\n"},
-                 "Use the median, not the mean", "analysis.R", "x <- read.csv('data.csv')\\nmedian(x$y)\\n"),
-    "software": ({"nav.js": "function onTap(e, item){\n  closeMenu();\n}\n"},
-                 "The menu closes on a submenu tap", "nav.js", "function onTap(e, item){\\n  e.stopPropagation();\\n}\\n"),
-    "docs": ({"docs/index.md": "# Install\n\nRun setup.exe\n"},
-             "Fix the install page for macOS", "docs/index.md", "# Install\\n\\nRun ./install.sh on macOS.\\n"),
-}
-
-
+# ---- Phase 5: the same flow in a plain folder and in a Git repo. The agent is the fake Codex
+# making real edits ("@write"); Ember's side is real: task, Review changes, a line comment into
+# the composer, a second turn, handoff. One kind of work: the flow never depended on the kind
+# (research, software and docs ran the same steps); docs keeps a file in a subfolder.
 @pytest.mark.parametrize("kind", ["plain", "git"])
-@pytest.mark.parametrize("work", sorted(WORKFLOWS))
-def test_the_same_task_flow_for_research_software_and_docs(page, ember, work, kind):
-    files, brief, target, new = WORKFLOWS[work]
-    folder = ember["home"] / f"{work}-{kind}"
-    for rel, text in files.items():
-        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
-        (folder / rel).write_text(text)
+def test_the_same_task_flow_in_a_plain_folder_and_in_a_git_repo(page, ember, kind):
+    brief, target, new = "Fix the install page for macOS", "docs/index.md", "# Install\\n\\nRun ./install.sh on macOS.\\n"
+    folder = ember["home"] / f"docs-{kind}"
+    files = {target: "# Install\n\nRun setup.exe\n"}
+    (folder / "docs").mkdir(parents=True)
+    (folder / target).write_text(files[target])
     if kind == "git":
-        git = lambda *a: subprocess.run(["git", "-C", str(folder), *a], check=True, capture_output=True)
-        git("init", "-q"); git("add", "-A")
-        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "start")
+        git_repo(folder)
     _new_task(page, folder, "codex", f"{brief}\n@write {target}: {new}")
     page.wait_for_function(f"() => /echo: {brief}/.test($('#tkconv').textContent)", timeout=10000)
     assert (folder / target).read_text() != files[target]                 # the agent changed it
@@ -699,19 +784,17 @@ def test_a_pi_task_opens_a_pi_terminal_in_the_task_folder_with_the_brief(page, e
 
 def test_the_release_pdf_self_test_draws_a_page_and_reports_it(ember):
     """What tools/smoke_app.py window checks in WebView2 and WebKitGTK."""
-    with sync_api.sync_playwright() as pw:
-        for name in BROWSERS:
-            b = getattr(pw, name).launch()
-            pg = b.new_page()
-            pg.goto(ember["url"] + "/launch?k=" + ember["token"] + "&selftest=pdf")
-            for _ in range(100):
-                f = next(ember["home"].rglob("claude-devtools/selftest.json"), None)
-                if f and f.read_text():
-                    break
-                time.sleep(0.1)
-            assert f and json.loads(f.read_text())["pdf"] == "ok", (name, f and f.read_text())
-            f.unlink()
-            b.close()
+    for name in BROWSERS:
+        pg = browser(name).new_page()
+        pg.goto(ember["url"] + "/launch?k=" + ember["token"] + "&selftest=pdf")
+        for _ in range(100):
+            f = next(ember["home"].rglob("claude-devtools/selftest.json"), None)
+            if f and f.read_text():
+                break
+            time.sleep(0.1)
+        assert f and json.loads(f.read_text())["pdf"] == "ok", (name, f and f.read_text())
+        f.unlink()
+        pg.context.close()
 
 
 def test_copying_a_diff_gives_the_code_without_plus_and_minus(page, ember):
@@ -737,10 +820,7 @@ def test_a_document_previews_as_text_and_goes_into_the_task_or_the_handoff(page,
     folder.mkdir(parents=True)
     doc = folder / "report.docx"
     doc.write_bytes(b"PK\x03\x04\x00 first")                 # a NUL byte: git calls it binary
-    git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    subprocess.run(git + ["add", "."], cwd=repo, check=True)
-    subprocess.run(git + ["commit", "-qm", "doc"], cwd=repo, check=True)
+    git_repo(repo)
     # converter not set up: the preview says so and offers the add-on
     page.route("**/api/doc/markdown*", lambda r: r.fulfill(status=503, content_type="application/json", body=json.dumps(
         {"error": "Document preview is not set up: install MarkItDown from Add-ons.", "setup": True})))
@@ -798,9 +878,7 @@ def test_a_tasks_output_figure_compares_with_the_tasks_start(page, ember, kind):
     folder.mkdir()
     (folder / "plot.png").write_bytes(png_with_box(60, 40))
     if kind == "git":
-        git = lambda *a: subprocess.run(["git", "-C", str(folder), *a], check=True, capture_output=True)
-        git("init", "-q"); git("add", "-A")
-        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "start")
+        git_repo(folder)
     _new_task(page, folder, "codex", "please run make test and redraw the plot")
     page.locator(".tkask").wait_for(timeout=10000)
     page.get_by_role("button", name="Allow", exact=True).click()
@@ -833,9 +911,8 @@ def test_a_small_brief_offers_a_local_model_and_the_choice_reaches_opencode(page
     sent = []
     page.on("request", lambda q: sent.append(q.post_data_json) if q.url.endswith("/api/opencode/start") else None)
     page.evaluate("setLayout('task')")
-    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
-        page.locator("#tkListToggle").click()
-    page.locator("#tkNew").click()
+    show_task_list(page)
+    open_brief_sheet(page)
     page.locator("#tknpath").fill(str(ember["home"] / "Beta"))
     page.locator("#tknbrief").fill("Fix the typo in the README title")
     page.wait_for_selector("#tknlocal", state="visible")
@@ -995,12 +1072,10 @@ def test_a_task_in_a_new_worktree_leaves_the_folder_untouched(page, ember):
     repo = ember["home"] / "WtRepo"
     repo.mkdir()
     (repo / "nav.js").write_text("closeMenu();\n")
-    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
-    git("init", "-q"); git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "start")
+    git_repo(repo)
     page.evaluate("setLayout('task')")
-    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
-        page.locator("#tkListToggle").click()
-    page.locator("#tkNew").click()
+    show_task_list(page)
+    open_brief_sheet(page)
     page.locator("#tknpath").fill(str(repo))
     page.locator("#tknagent").select_option("codex")
     page.locator("#tknwt").check()
@@ -1046,14 +1121,12 @@ def test_opencode_in_a_worktree_task_works_in_the_worktree(page, ember):
     repo = ember["home"] / "OcRepo"
     repo.mkdir()
     (repo / "a.txt").write_text("a\n")
-    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
-    git("init", "-q"); git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    git_repo(repo)
     bodies = []
     page.on("request", lambda q: bodies.append(q.post_data_json) if "/api/opencode/" in q.url and q.method == "POST" else None)
     page.evaluate("setLayout('task')")
-    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
-        page.locator("#tkListToggle").click()
-    page.locator("#tkNew").click()
+    show_task_list(page)
+    open_brief_sheet(page)
     page.locator("#tknpath").fill(str(repo))
     page.locator("#tknagent").select_option("opencode")
     page.locator("#tknwt").check()
@@ -1101,7 +1174,7 @@ def test_a_comment_typed_while_the_next_figure_loads_is_saved(page, ember):
     page.locator("#rvlayer").click()
     page.evaluate(f"() => {{ openReview({json.dumps(str(b))}); }}")    # the next figure starts loading…
     page.locator("#rvlist textarea").first.type("typed meanwhile")    # …while this is typed on the first
+    # openReview saves the open figure (rvFlush, awaited) before it switches RV.path: no wait after
     page.wait_for_function("() => RV.path && RV.path.endsWith('second.png')", timeout=5000)
-    page.wait_for_timeout(300)
     saved = json.loads((a.parent / ".review" / "first.png.json").read_text())
     assert [c["text"] for c in saved["comments"]] == ["typed meanwhile"]

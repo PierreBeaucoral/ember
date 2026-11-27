@@ -16,7 +16,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: "20"}
       - run: python -m pip install pytest
-      - run: python -m pytest -q tests/test_server.py tests/test_codex.py tests/test_opencode.py tests/test_task_links.py
+      - run: >-
+          python -m pytest -q tests/test_server.py tests/test_codex.py tests/test_opencode.py tests/test_task_links.py
+          tests/test_design_api.py tests/test_runs.py tests/test_desk_docket.py tests/test_local_models.py
+          tests/test_task_roles.py tests/test_task_subagents.py tests/test_project_graph.py tests/test_graph_route.py
+          tests/test_ember_mcp.py tests/test_claude_client.py
       - run: node tests/test_frontend.js
       - if: runner.os == 'Windows'
         timeout-minutes: 3

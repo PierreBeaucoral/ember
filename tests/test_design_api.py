@@ -93,6 +93,61 @@ def test_opencode_steps_use_its_own_tool_times(monkeypatch):
     assert (r["steps"][0]["ts"], r["steps"][0]["done"]) == (200.0, 202.5)
 
 
+def test_claude_steps_keep_an_edits_diff_and_a_commands_output(monkeypatch):
+    monkeypatch.setattr(srv, "thread_add", lambda *a, **k: None)
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", _Stream([
+        {"method": "claude/tool", "params": {"id": "e1", "name": "Edit", "brief": "a.py",
+         "input": {"file_path": "/x/a.py", "old_string": "old", "new_string": "new"}}, "t": 1.0},
+        {"method": "claude/tool_result", "params": {"id": "e1", "ok": True, "text": "edited"}, "t": 2.0},
+        {"method": "claude/tool", "params": {"id": "b1", "name": "Bash", "brief": "ls", "input": {"command": "ls"}}, "t": 3.0},
+        {"method": "claude/tool_result", "params": {"id": "b1", "ok": True, "text": "a.py"}, "t": 4.0},
+        {"method": "claude/tool", "params": {"id": "r1", "name": "Read", "brief": "/x/b.py",
+         "input": {"file_path": "/x/b.py"}}, "t": 5.0},
+        {"method": "claude/tool_result", "params": {"id": "r1", "ok": True, "text": "x" * 50_000}, "t": 6.0},
+        {"method": "claude/done", "params": {"result": "ok"}, "t": 7.0}]))
+    r = _run("claude")
+    srv.run_follow(r)
+    e, b, rd = r["steps"]
+    assert e["path"] == "/x/a.py" and e["fmt"] == "diff" and "-old" in e["detail"] and "+new" in e["detail"]
+    assert b["detail"] == "$ ls\na.py" and "fmt" not in b
+    assert rd["path"] == "/x/b.py" and "detail" not in rd          # a read keeps its path, not the file
+
+
+def test_codex_and_opencode_steps_keep_output_and_diff(monkeypatch):
+    monkeypatch.setattr(srv, "thread_add", lambda *a, **k: None)
+    monkeypatch.setattr(srv, "opencode_messages", lambda *a, **k: [])
+    part = {"type": "tool", "tool": "edit", "state": {"status": "completed", "title": "a.py",
+            "input": {"filePath": "/x/a.py", "oldString": "a", "newString": "b"},
+            "metadata": {"diff": "Index: /x/a.py\n@@ -1 +1 @@\n-a\n+b"}, "time": {"start": 1000, "end": 2000}}}
+    stream = _Stream([{"method": "message.part.updated", "params": {"part": part}, "t": 3.0},
+                      {"method": "session.idle", "params": {}, "t": 4.0}])
+    monkeypatch.setattr(srv, "opencode", lambda: stream)
+    r = _run("opencode")
+    srv.run_follow(r)
+    s = r["steps"][0]
+    assert s["path"] == "/x/a.py" and s["fmt"] == "diff" and s["detail"].endswith("-a\n+b")
+
+    monkeypatch.setattr(srv, "codex", lambda: _Stream([
+        {"method": "item/completed", "params": {"item": {"id": "c1", "type": "commandExecution", "command": "make test",
+         "aggregatedOutput": "3 passed", "exitCode": 1, "status": "failed"}}, "t": 1.0},
+        {"method": "item/completed", "params": {"item": {"id": "f1", "type": "fileChange", "status": "completed",
+         "changes": [{"path": "a.py", "kind": "update", "diff": "@@ -1 +1 @@\n-a\n+b"}]}}, "t": 2.0},
+        {"method": "turn/completed", "params": {"turn": {"items": [{"type": "agentMessage", "text": "done"}]}}, "t": 3.0}]))
+    r = _run("codex")
+    srv.run_follow(r)
+    c, f = r["steps"]
+    assert c["detail"] == "$ make test\n3 passed\n[exit 1]"
+    assert f["text"] == "a.py" and f["paths"] == ["a.py"] and f["fmt"] == "diff" and "+b" in f["detail"]
+
+
+def test_step_details_are_bounded_per_step_and_per_run():
+    r, steps = {}, []
+    for _ in range(20):
+        steps.append(srv.give_detail(r, {}, "x" * 20_000))
+    kept = [len(s["detail"]) for s in steps if "detail" in s]
+    assert max(kept) < srv.STEP_DETAIL + 60 and sum(kept) <= srv.RUN_DETAIL and len(kept) < 20
+
+
 def test_codex_steps_are_timed_end_to_end(agents, http_server):
     t = srv.task_put({"cwd": str(agents), "brief": "x"})
     srv.start_run(t["id"], "codex", "@write notes.txt: hello", model="gpt-x", mode="edit")

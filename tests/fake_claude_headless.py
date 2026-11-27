@@ -5,6 +5,7 @@ line to $HOME/claude-headless-ran.json, then prints stream-json lines: hook nois
 system/init, a streamed text delta, the assistant text and a result with usage.
 The prompt steers it:
     "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
+    "subagent"  an Agent tool_use whose sub-agent streams text and a Read (parent_tool_use_id set)
     "slow"      sleeps 30 s between lines (for Stop)
     "VERDICT"   the text ends with "VERDICT: changes\\nPlease rename x to count."
     "malformed" garbage, a JSON list and an unknown type among the lines
@@ -46,8 +47,8 @@ def main():
     flags = parse(sys.argv[1:])
     prompt = sys.stdin.read()
     with open(os.path.join(os.environ["HOME"], "claude-headless-ran.json"), "a") as f:
-        f.write(json.dumps({"argv": sys.argv[1:], "flags": flags, "stdin": prompt,
-                            "cwd": os.getcwd()}) + "\n")
+        f.write(json.dumps({"argv": sys.argv[1:], "flags": flags, "stdin": prompt, "cwd": os.getcwd(),
+                            "no_background": os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")}) + "\n")
     sid = flags.get("--resume") or flags.get("--session-id") or str(uuid.uuid4())
     model = {"haiku": "claude-haiku-5-5"}.get(flags.get("--model"), flags.get("--model") or "claude-fake-1")
     slow = "slow" in prompt
@@ -85,6 +86,17 @@ def main():
         out({"type": "user", "session_id": sid, "message": {"content": [
             {"tool_use_id": "toolu_2", "type": "tool_result", "is_error": True,
              "content": [{"type": "text", "text": "Permission to use Bash has been denied."}]}]}})
+    if "subagent" in prompt:                # an Agent tool_use; the sub-agent's lines carry parent_tool_use_id
+        out({"type": "assistant", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
+            {"type": "tool_use", "id": "toolu_a", "name": "Agent",
+             "input": {"subagent_type": "writer-critic", "description": "Critique the draft", "prompt": "x"}}]}})
+        out({"type": "stream_event", "session_id": sid, "parent_tool_use_id": "toolu_a", "event": {
+            "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "SUBTEXT "}}})
+        out({"type": "assistant", "session_id": sid, "parent_tool_use_id": "toolu_a", "message": {"content": [
+            {"type": "text", "text": "SUBTEXT the critic's own words"},
+            {"type": "tool_use", "id": "toolu_s", "name": "Read", "input": {"file_path": "draft.qmd"}}]}})
+        out({"type": "user", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
+            {"tool_use_id": "toolu_a", "type": "tool_result", "content": "score 91"}]}})
     text = "echo: " + prompt.strip()
     if "VERDICT" in prompt:
         text += "\nVERDICT: changes\nPlease rename x to count."

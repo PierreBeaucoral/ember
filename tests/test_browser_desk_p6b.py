@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 from test_browser import ember, page  # noqa: F401 (fixtures)
 
 PAGES = ["config", "memory", "guard", "agents", "defaults", "accounts",
@@ -22,7 +24,7 @@ def open_setup(page, name=None):
     page.evaluate("""() => {
       if(!document.getElementById('p6b-host')){
         const s = document.createElement('style'); s.id = 'p6b-host';
-        s.textContent = '#area-setup{position:fixed;top:0;right:0;bottom:24px;left:var(--rail);z-index:50}';
+        s.textContent = '#area-setup{position:fixed;top:0;right:0;bottom:24px;left:0;z-index:50}';
         document.head.appendChild(s);
       }
       $('#area-setup').hidden = false; }""")
@@ -53,7 +55,10 @@ def test_every_page_is_reached_from_the_nav_and_heads_with_a_claim(page, ember):
     assert page.evaluate("lsGet('ember-setup')") == "app"
 
 
-def test_config_inventory_is_todays_renderer_and_the_config_pane_still_works(page, ember):
+def test_the_config_guard_accounts_and_help_pages(page, ember):
+    """Pages that read and open dialogs: the config inventory (today's renderer, and the old Config
+    pane that shares it), the guard log, accounts, help."""
+    # Config, and the old pane
     open_setup(page, "config")
     assert re.match(r"~[\d.]+k? tokens of setup ride along on every request|Nothing from your setup rides along",
                     claim(page, "config"))
@@ -61,15 +66,27 @@ def test_config_inventory_is_todays_renderer_and_the_config_pane_still_works(pag
     page.evaluate("planTab('config')")                                # the old pane: guard log + inventory
     page.wait_for_selector("#configbody #guardlog .cfgsum", state="attached")
     assert page.locator("#configbody .cfgsum").count() >= 2
-
-
-def test_guard_log_page_draws_into_its_own_box(page, ember):
+    # Guards
     open_setup(page, "guard")
     assert "Session guards is not installed" in claim(page, "guard") or "Guards" in claim(page, "guard")
     assert page.locator("#sp-guardlog .cfgsum").count() == 1
     page.evaluate("GV.enabled = true; GV.list = [{guard: 'careful', rule: 'rm -rf', tool_name: 'Bash', cwd: '/x', ts: Date.now()/1000}]; renderGuardLog()")
     assert claim(page, "guard") == "Guards blocked 1 action"
     assert page.locator("#sp-guardlog .cfgrow").count() == 1
+    # Accounts
+    open_setup(page, "accounts")
+    assert claim(page, "accounts") == "One Claude account on this computer"
+    assert page.locator("#sp-accounts tbody tr .stat.done").count() == 1
+    page.locator('#sp-accounts [data-k="newprof"]').click()
+    page.wait_for_selector("#newprof", state="visible")
+    page.locator("#npcancel").click()
+    # Help
+    open_setup(page, "help")
+    assert page.locator("#sp-help .sp-gloss dt").count() == page.evaluate("Object.keys(GLOSS).length")
+    page.locator('#sp-help [data-k="keys"]').click()
+    page.wait_for_selector("#keys", state="visible")
+    page.locator("#keysclose").click()
+    assert page.locator("#sp-help .btn-primary").count() == 1          # one primary per view
 
 
 def test_addons_page_borrows_the_dialog_list_and_gives_it_back(page, ember):
@@ -109,18 +126,10 @@ def test_hiding_setup_returns_the_borrowed_nodes(page, ember):
     page.keyboard.press("Escape")
 
 
-def test_new_chat_defaults_page_is_the_options_dialog_and_its_claim_follows(page, ember):
-    open_setup(page, "defaults")
-    page.wait_for_selector("#area-setup #coagent")
-    assert claim(page, "defaults").startswith("New chats start with Claude Code")
-    page.locator("#area-setup [data-co=model]").select_option("opus")
-    page.wait_for_function("() => /Opus/.test($('#sp-defaults > h2').textContent)")
-    assert page.evaluate("chatOpts().model") == "opus"
-    page.locator("#area-setup [data-co=worktree]").check()
-    page.wait_for_function("() => /worktree/.test($('#sp-defaults > h2').textContent)")
-
-
-def test_agents_page_lists_the_clis_and_downloads_a_local_model(page, ember):
+def test_the_agents_defaults_alerts_app_and_appearance_pages(page, ember):
+    """Pages that change something: a model download, the new-chat options, the bell, the retention and
+    the retrospective, then the theme, simple mode and the layout (last: they change the whole window)."""
+    # Agents and local models
     open_setup(page, "agents")
     assert re.match(r"\d of 4 agents found; \d+ local models? on this computer", claim(page, "agents"))
     assert page.locator("#sp-agents tbody tr").first.locator(".stat.done").count() == 1   # the fake claude
@@ -130,18 +139,16 @@ def test_agents_page_lists_the_clis_and_downloads_a_local_model(page, ember):
     # LM Studio's server off (not up to the host here, so the status is stubbed): the pickers' Start button
     page.evaluate("localModels = async () => { LOCALST = {installed: true, running: false}; return []; }; setupRender()")
     page.wait_for_selector('#sp-lmsnote [data-lms="start"]')
-
-
-def test_accounts_page_lists_profiles_and_offers_a_new_one(page, ember):
-    open_setup(page, "accounts")
-    assert claim(page, "accounts") == "One Claude account on this computer"
-    assert page.locator("#sp-accounts tbody tr .stat.done").count() == 1
-    page.locator('#sp-accounts [data-k="newprof"]').click()
-    page.wait_for_selector("#newprof", state="visible")
-    page.locator("#npcancel").click()
-
-
-def test_alerts_page_says_whether_alerts_are_on(page, ember):
+    # New-chat defaults: the options dialog's own nodes
+    open_setup(page, "defaults")
+    page.wait_for_selector("#area-setup #coagent")
+    assert claim(page, "defaults").startswith("New chats start with Claude Code")
+    page.locator("#area-setup [data-co=model]").select_option("opus")
+    page.wait_for_function("() => /Opus/.test($('#sp-defaults > h2').textContent)")
+    assert page.evaluate("chatOpts().model") == "opus"
+    page.locator("#area-setup [data-co=worktree]").check()
+    page.wait_for_function("() => /worktree/.test($('#sp-defaults > h2').textContent)")
+    # Alerts
     open_setup(page, "alerts")
     assert claim(page, "alerts") == "Alerts are off"
     # the checkbox runs the bell's own handler (a spy here: headless has no permission prompt), then redraws
@@ -150,9 +157,19 @@ def test_alerts_page_says_whether_alerts_are_on(page, ember):
     page.wait_for_function("() => $('#sp-alerts > h2').textContent === 'Alerts are on'")
     assert page.evaluate("bellCalls") == 1
     assert page.locator('#sp-alerts [data-k="notify"]').is_checked()
-
-
-def test_appearance_swatches_put_natural_history_first_and_apply_a_theme(page, ember):
+    # App and privacy
+    open_setup(page, "app")
+    assert claim(page, "app").startswith("Ember runs only on this computer")
+    on = page.locator("#sp-improve").is_checked()
+    page.locator("#sp-improve").click()
+    page.wait_for_function(f"async () => (await api('/api/state')).improve === {str(not on).lower()}")
+    page.locator('#sp-app [data-k="keep"]').click()                  # cleanupPeriodDays, in the fixture home
+    page.wait_for_selector("#sp-app .sp-form .stat.done:has-text('Chats are kept for 10 years')")
+    page.locator('#sp-app [data-k="quit"]').click()                  # the same confirm as the status bar's Quit
+    page.wait_for_selector("#ask", state="visible")
+    page.locator("#askcancel").click()
+    assert page.locator("#area-setup").is_visible()
+    # Appearance
     open_setup(page, "look")
     names = page.locator("#sp-look .sp-themes button").evaluate_all("bs => bs.map(b => b.dataset.theme)")
     assert names[0] == "Natural History" and len(names) == page.evaluate("Object.keys(THEMES).length")
@@ -166,29 +183,6 @@ def test_appearance_swatches_put_natural_history_first_and_apply_a_theme(page, e
     page.locator('#sp-look [data-k="simple"]').uncheck()
     page.locator('#sp-look [data-k="panes"]').click()
     page.wait_for_function("() => state.layout === 'panes'")
-
-
-def test_help_page_has_the_tour_practice_keys_and_glossary(page, ember):
-    open_setup(page, "help")
-    assert page.locator("#sp-help .sp-gloss dt").count() == page.evaluate("Object.keys(GLOSS).length")
-    page.locator('#sp-help [data-k="keys"]').click()
-    page.wait_for_selector("#keys", state="visible")
-    page.locator("#keysclose").click()
-    assert page.locator("#sp-help .btn-primary").count() == 1          # one primary per view
-
-
-def test_app_page_saves_the_retrospective_and_asks_before_quitting(page, ember):
-    open_setup(page, "app")
-    assert claim(page, "app").startswith("Ember runs only on this computer")
-    on = page.locator("#sp-improve").is_checked()
-    page.locator("#sp-improve").click()
-    page.wait_for_function(f"async () => (await api('/api/state')).improve === {str(not on).lower()}")
-    page.locator('#sp-app [data-k="keep"]').click()                  # cleanupPeriodDays, in the fixture home
-    page.wait_for_selector("#sp-app .sp-form .stat.done:has-text('Chats are kept for 10 years')")
-    page.locator('#sp-app [data-k="quit"]').click()                  # the same confirm as the status bar's Quit
-    page.wait_for_selector("#ask", state="visible")
-    page.locator("#askcancel").click()
-    assert page.locator("#area-setup").is_visible()
 
 
 def test_setup_at_phone_width_has_no_horizontal_overflow(page, ember):
@@ -220,25 +214,23 @@ def seed_setup(home):
     (mem / "crs-codes.md").write_text("CRS purpose codes used in the pipeline.\n")
 
 
-def test_memory_page_renders_the_files_and_the_memory_check(page, ember):
+def test_the_memory_and_config_pages_with_a_seeded_setup(page, ember):
     seed_setup(ember["home"])
     open_setup(page, "memory")
     assert claim(page, "memory") == "3 memory files, 1 not in the index"
     assert page.locator("#sp-memory .memlint").count() == 1            # memoryView's memory check
     assert page.locator("#sp-memory .entry").count() == 3
-
-
-def test_config_page_counts_orphan_hooks(page, ember):
-    seed_setup(ember["home"])
+    # Config: an orphan hook counted
     open_setup(page, "config")
     page.wait_for_selector("#sp-config .sp-note .stat.needs")
     assert "1 hook no settings.json points at" in page.locator("#sp-config .sp-note").inner_text()
     assert page.locator("#sp-config .cfgrow.dead").count() == 1
 
 
+@pytest.mark.skipif(not SHOTS, reason="EMBER_SHOTS is not set")
 def test_screenshots_in_natural_history_dark_and_light(page, ember):
-    if not SHOTS or page.context.browser.browser_type.name != "chromium":
-        return
+    if page.context.browser.browser_type.name != "chromium":
+        pytest.skip("the screenshots are taken in Chromium")
     shots = Path(SHOTS)
     seed_setup(ember["home"])
     shots.mkdir(parents=True, exist_ok=True)

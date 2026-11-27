@@ -54,8 +54,9 @@ areas and, on every screen, one **◆ N waiting** count, the 5-hour meter, searc
   recent chats across projects and runs started by `claude -p`; on the right the setup checklist, your
   usage in one sentence and the latest outputs
 - **Tasks**: a task's tabs, **Conversation · Changes · Runs · Files · Map** (⌥1–5)
-- **History**: every project and chat, the session set for reading with a context spine (one bar per
-  request; a click jumps there), and on the right the context window now and the project's memory
+- **History**: Ember conversations and local Claude Code, Codex and OpenCode sessions grouped by
+  project, including folders used by just one agent. OpenCode chats show their model when available,
+  including z.ai. Claude sessions retain the context spine and project memory.
 - **Ledger**: limits side by side (official, or the P90 estimate labelled as one), today and this week,
   output per day, where the week went and what fills the context
 - **Setup**: config inventory, memory, guard log, agents and local models, new chat defaults, accounts,
@@ -86,16 +87,20 @@ into any session in an embedded terminal.
 
 ## Features
 
-**Tasks, with any agent** (Layout → Tasks, or **＋ New task** on Home)
-- A task is a brief and the folder it happens in, a plain folder or a Git repository, and
-  the agent sessions that work on it. Start it with **Claude Code** or **Codex** (OpenCode and
-  Pi are optional add-ons); Ember works with whichever one you have.
+**Chat in Tasks** (top bar → **Tasks**, or **＋ New task** on the Desk)
+- Open **Tasks** and use **In** to choose a project and **To** to choose who answers. Your first
+  message creates and names the task. A single agent answering on its own becomes the lead.
+  Ember remembers the project for your next chat.
+- Use **Show tasks** to reopen a conversation or **＋** to start another. For a custom folder,
+  a Git worktree or a brief, use **⋯ → New task with a brief…** in the task list.
 - **A group chat with roles**: a **lead** (Claude Code by default) talks with you; **implementers**
   (any model: z.ai GLM, Gemini, local models through OpenCode, or Codex…) get only the lead's brief and
   report back in a short summary; a **reviewer** (Codex by default) gets the brief and the diff. Pick
   any agent and model for each role in the **Team** column, plus a test command the lead may run.
   A message without `@` goes to the lead; type `@` to pick who answers (`@lead`, `@reviewer`, `@glm`,
-  `@gemini`, `@local`, `@claude:opus`…); several answer in turn, each reading the one before; a message
+  `@gemini`, `@local`, `@claude:opus`…); several answer in turn, each reading the one before (or, with
+  **To: → In parallel (Git)**, all at once, each in its own worktree: you apply one change and discard the
+  others); a message
   sent while a turn runs waits for it. Gemini, z.ai and other providers appear once connected in
   OpenCode (`opencode auth login`; the Z.AI Coding Plan is supported, the Gemini student plan is not:
   Google ended its use in coding tools in June 2026, use an AI Studio API key).
@@ -133,7 +138,9 @@ into any session in an embedded terminal.
   follows the agent: Claude's models; the Codex models your account offers; every model
   OpenCode's config offers; and for Codex and OpenCode, the **LM Studio and Ollama models
   downloaded on this computer**. A project's **+ chat** and New task use the same choice;
-  **+ chat** first lists that agent's models, so you can switch model as you start.
+  **+ chat** first lists that agent's models, so you can switch model as you start. With Claude Code,
+  **+ chat** opens the chat in the Session pane too (the model you picked; effort and permissions stay
+  at their defaults); **+ claude** still opens Claude Code in a terminal.
 - A Codex or OpenCode chat opens **in the Session pane of All panes or the Workspace**, not in
   another view: replies stream in, approvals and Stop are there, Review changes opens as a
   drawer. It is listed under its project in the sidebar (marked Codex / OpenCode); click a
@@ -184,10 +191,15 @@ into any session in an embedded terminal.
 - Limits: at most 3 runs started by agents at once, and one level deep (a run an agent started
   cannot start another). An agent's request to **edit** waits on its card until you press
   **Allow**; read-only requests start at once.
-- Headless Claude (the runs above) gets Read, Grep and Glob; when it can edit, also Edit, Write
-  and a shell (Bash: tests, builds, git status), minus `git push`, `git reset --hard`, `rm -rf` and
-  `sudo`. Read-only runs (council, chair, reviewer) never have a shell, whatever your allow rules
-  say. None of your MCP connectors.
+- Headless Claude (the runs above) has your skills and sub-agents, as in the terminal. When it can
+  edit, it sees every built-in tool and may use Edit, Write and a shell (Bash: tests, builds, git
+  status), minus `git push`, `git reset --hard`, `rm -rf` and `sudo`, plus WebSearch and WebFetch;
+  your own allow rules add the rest. Read-only runs (council, chair, reviewer) get Read, Grep and
+  Glob, no web, and a shell only inside Claude Code's OS sandbox (macOS; Linux with `bubblewrap`
+  and `socat`), where writing in the task's folder or your home fails; on Windows, no shell. Your
+  allow rules cannot widen that, nor can sub-agents or skills.
+  Sub-agents answer within the run (no background work). Skills marked `disable-model-invocation`
+  (e.g. `deepread`) start only from the terminal. None of your MCP connectors.
   It cannot ask you anything, so a tool it was refused shows as a failed step.
 - **Ask agents…** in the figure/PDF review bar and the document preview puts the file and its
   open comments into the task's message box, addressed to `@council`; change that before you
@@ -738,13 +750,18 @@ All of it lives under **? Help** (bottom right) and in the ⌘K palette.
 | Get help as a beginner | **? Help** in the status bar: tour, practice project, simple mode, glossary |
 | Go back to the start page | **Desk** in the top bar (or `g` `d`) |
 | Switch area | The top bar: Desk, Tasks, History, Ledger, Setup; a task's tabs under Tasks |
+| Chat in a project | **Tasks** → choose a project in **In**, then type and send. Use **Show tasks → ＋** for a new chat while a task is open. |
 | Hide or show the inspector | **Ctrl+0**, or **Hide** in its tab row |
 | Browse a project | Click it in the sidebar; sessions expand underneath |
 | Inspect a session | Click a session — the conversation, context chart and token totals load |
+| Continue a local Codex or OpenCode session | **History** → project → chat → **Continue chat** reopens the same provider session for messaging |
 | Hide noise | **Prompts and answers** above the conversation; **View** toggles each kind of step |
 | Filter the sidebar | Type in the **Filter projects** box — the tree narrows as you type |
-| Search everything | Type in the filter box, press Enter, click a result to jump to it |
-| Open the CLI in a project | Hover a project → **+ chat** |
+| Search Claude transcripts | Type in the filter box and press Enter. The sidebar also filters loaded chats by title and agent. |
+| z.ai usage | **Ledger** → Limits: z.ai's 5-hour and weekly credits, estimated from OpenCode's stored tokens; pick your plan (Lite, Pro, Max) for a % |
+| See what an agent did | Under an answer, **Used N tools** → click a step: the command and its output, the search and its results, or the edit's diff; click a file to open it |
+| Attach a file to a message | The paperclip in the chat box (a file of the task's folder), or drop files on the chat box: they are copied into `.ember-attachments/` there |
+| Open the CLI in a project | **+ claude** (console drawer) → pick the project; a project's **+ chat** opens the in-app chat |
 | Start a session anywhere | **＋ New chat** at the top of the sidebar → pick a project, `~`, or browse for any folder |
 | Resume a session | Open it → **Resume in terminal** (or ⌘K → Resume) |
 | Show a figure from a session | Have it write into `$CLAUDE_DEVTOOLS_VIZ_DIR` |

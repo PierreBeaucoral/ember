@@ -8,14 +8,14 @@ until the shell opens it.
 """
 import json
 import os
+import sqlite3
 import time
 
 import pytest
 
-from test_browser import BROWSERS, _page, serve
+from test_browser import BROWSERS, NO_OVERFLOW, _page, serve
 
 RICH = "11111111-0000-4000-8000-000000000000"
-NO_OVERFLOW = "() => document.documentElement.scrollWidth <= innerWidth"
 
 
 def rich_transcript(cwd):
@@ -226,3 +226,46 @@ def test_the_old_usage_pane_still_works_beside_the_ledger(rpage, rich):
     page.locator("#uSrc").click()
     page.wait_for_function("() => /Your chats/.test($('#usrc').textContent)", timeout=10000)
     assert "Context added by tools" in page.locator("#usrc").inner_text()
+
+
+def zai_setup(home):
+    """rich_setup plus an OpenCode store with one z.ai answer a minute ago (100k input, 1k output on GLM-5.4)."""
+    db = home / ".local" / "share" / "opencode" / "opencode.db"
+    db.parent.mkdir(parents=True)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE message (id text primary key, session_id text, time_created integer,"
+                " time_updated integer, data text)")
+    ms = int(time.time() * 1000) - 60_000
+    con.execute("INSERT INTO message VALUES ('m1', 's1', ?, ?, ?)", (ms, ms, json.dumps({
+        "role": "assistant", "time": {"created": ms, "completed": ms + 1000}, "modelID": "glm-5.4",
+        "providerID": "zai-coding-plan", "tokens": {"input": 100_000, "output": 1000, "reasoning": 0,
+                                                    "cache": {"read": 0, "write": 0}}})))
+    con.commit()
+    con.close()
+    return rich_setup(home)
+
+
+@pytest.fixture
+def zai():
+    yield from serve(zai_setup)
+
+
+@pytest.fixture(params=BROWSERS)
+def zpage(request, zai):
+    yield from _page(request.param, zai)
+
+
+def test_the_ledger_shows_zai_as_an_estimate_with_its_plan(zpage, zai):
+    page = zpage
+    show_ledger(page)
+    page.wait_for_function("() => /z\\.ai, 5-hour/.test($('#ldLimits').textContent)", timeout=15000)
+    lim = page.locator("#ldLimits").inner_text()
+    assert "z.ai, weekly" in lim and "Estimated, not official" in lim and "credits" in lim
+    assert "Pick your plan" in lim and "Claude Code" in lim and "Codex" in lim     # the others stay
+    assert "z.ai used about" in page.locator("#ldLimitsH").inner_text()
+    # a plan turns credits into a share of its limits, and is kept
+    page.locator("#ldLimits [data-subplan=lite]").click()
+    page.wait_for_function("() => /z\\.ai at about \\d+%/.test($('#ldLimitsH').textContent)", timeout=10000)
+    assert page.locator("#ldLimits [data-subplan=lite]").get_attribute("aria-pressed") == "true"
+    assert page.evaluate("api('/api/subscriptions').then(r => r.subscriptions[0].plan)") == "lite"
+    assert page.evaluate(NO_OVERFLOW)

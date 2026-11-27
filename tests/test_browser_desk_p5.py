@@ -2,81 +2,23 @@
 
 Run:  EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_desk_p5.py
 Same harness as tests/test_browser.py (throwaway home; fake codex, claude and opencode).
-Runs: the task's runs as bars on lanes over one time axis, a claim for a heading, a bar opens
-its run, Usage says "not reported", Send on… / Continue / Compare; an agent's editing run is
-hatched "Waiting for your Allow"; a council's answers side by side with the chair's [A1]
-citations linked. Files: the Workspace pane's explorer and Output folder re-parented into the
+Runs: an agent's editing run is hatched "Waiting for your Allow" (the lanes over one time axis,
+the claim, a bar opening its run, Usage, Send on… / Continue / Compare, and a council's answers
+with the chair's [A1] citations linked are tested with the Agent activity screen, in
+test_browser_design_activity.py). Files: the Workspace pane's explorer and Output folder re-parented into the
 screen and handed back; an Office file's text docked in the preview; the Knowledge graph
 sub-view. Map: the scope switch's labels, the claim, Open file going to Files.
 """
 import json
-import re
-import urllib.request
 
-from test_browser import ember, page  # noqa: F401 (fixtures)
-from test_browser_design_activity import send, settled, show, task_with_runs
+from test_browser import ember, mcp_run, page, thread_task  # noqa: F401 (fixtures)
+from test_browser_design_activity import show
 from test_browser_design_graph import NODES, open_folder, small_project
-from test_browser_team import open_thread_task
-
-
-def test_runs_draw_lanes_and_a_bar_opens_its_run_with_its_actions(page, ember):
-    task_with_runs(page, ember["home"] / "Alpha")                 # Codex edits, then Claude reads
-    show(page)
-    lanes = page.locator("#acLanes")
-    assert lanes.is_visible()
-    bars = lanes.locator(".ac-bar")
-    assert bars.count() == 2 and lanes.locator(".ac-bar.st-done").count() == 2
-    names = lanes.locator(".ac-lname > span:last-child").all_inner_texts()
-    assert names[0] == "You" and any("Codex" in n for n in names) and any("Claude Code" in n for n in names)
-    assert lanes.locator(".ac-tick").count() == 2                     # your two messages
-    assert re.match(r"\d\d:\d\d", lanes.locator(".ac-axis span").first.text_content())
-    assert page.locator("#acClaim").inner_text() == "2 runs on this task, all finished"
-    # a bar selects its run in the list and opens its detail
-    claude = bars.nth(1)                                               # lanes in order of first run: Codex, Claude
-    claude.click()
-    assert claude.get_attribute("aria-pressed") == "true"
-    det = page.locator("#acDetail")
-    assert "Claude Code" in det.locator(".detail-head").inner_text()
-    assert page.locator("#acList [aria-selected=true]").get_attribute("data-ev") == claude.get_attribute("data-ev")
-    usage = det.locator(".detail-section", has_text="Usage")
-    assert usage.count() == 1 and usage.inner_text().strip() != "Usage"   # values, or "not reported by …"
-    # Compare: a box in each run's detail, then the header's Compare runs
-    det.locator("[data-acpick]").check()
-    bars.nth(0).click()
-    det.locator("[data-acpick]").check()
-    assert page.evaluate("THR.pick.size") == 2
-    page.locator("#acCompare").click()
-    page.wait_for_selector("#tkcmp", state="visible")
-    assert page.locator("#tkcmpbody tr").first.locator("td").count() == 2
-    page.locator("#tkcmpbody [data-choose]").first.click()             # fills the composer: Runs shows it
-    page.wait_for_function("() => SCREEN === 'conversation' && /^I choose/.test($('#tktext').value)")
-    show(page)
-    # Send on…: a menu of agents; Continue: the same agent answers next, in the conversation
-    det.locator("[data-act=sendon]").click()
-    page.wait_for_selector("#menu .mi")
-    assert "Send to" in page.locator("#menu").inner_text()
-    page.keyboard.press("Escape")
-    det.locator("[data-act=continue]").click()
-    page.wait_for_function("() => SCREEN === 'conversation'")
-    assert page.locator("#tktext").input_value() == "@codex "
-    # Files, docked Office text: Add to the task message lands in the (shown) composer
-    (ember["home"] / "Alpha" / "report.docx").write_bytes(b"PK\x03\x04\x00 first")
-    page.locator("#tktext").fill("")
-    page.evaluate("setScreen('files')")
-    page.locator("#fslist .fname", has_text="report.docx").click()
-    page.wait_for_function("() => $('#docpv').open && $('#docpv').classList.contains('docked') && $('#docpvbody table')")
-    page.locator("#docpvadd").click()
-    page.wait_for_function("() => SCREEN === 'conversation' && $('#tktext').value.startsWith('--- Document: ')")
 
 
 def test_an_agents_editing_run_waits_for_your_allow_on_its_lane(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
-    cfg = next(ember["home"].rglob("mcp/codex-*.json"))
-    env = json.loads(cfg.read_text())["mcpServers"]["ember"]["env"]
-    req = urllib.request.Request(ember["url"] + "/api/mcp/run", method="POST", data=json.dumps(
-        {"agent": "opencode", "prompt": "edit the notes", "mode": "edit", "task": env["EMBER_TASK"], "caller": "codex"}).encode(),
-        headers={"Content-Type": "application/json", "X-Ember-Run-Token": env["EMBER_RUN_TOKEN"]})
-    asked = json.loads(urllib.request.urlopen(req, timeout=30).read())
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
+    asked = mcp_run(ember, agent="opencode", prompt="edit the notes", mode="edit", caller="codex")
     assert asked["status"] == "asking"
     page.wait_for_function("() => THR.th.runs.some(r => r.status === 'asking')", timeout=10000)
     show(page)
@@ -86,28 +28,6 @@ def test_an_agents_editing_run_waits_for_your_allow_on_its_lane(page, ember):
     assert "1 waiting for your Allow" in page.locator("#acClaim").inner_text()
     page.evaluate("id => api('/api/run/approve', {run: id})", asked["run"])
     page.wait_for_function("() => !document.querySelector('#acLanes .ac-bar.asking')", timeout=15000)
-
-
-def test_a_council_shows_its_answers_side_by_side_with_linked_citations(page, ember):
-    page.evaluate("setLayout('panes')")
-    page.evaluate("tkDraftChat('codex', %s)" % json.dumps(str(ember["home"] / "Alpha")))
-    send(page, "hello")
-    settled(page, 1)
-    page.evaluate("api('/api/council', {task: TK.cur.id, question: 'which is safer?', mode: 'read',"
-                  " members: [{agent: 'claude', model: ''}, {agent: 'codex', model: ''}], chair: {agent: 'codex', model: ''}})")
-    settled(page, 4)
-    show(page)
-    assert page.locator("#acLanes .ac-lname", has_text="Council").count() == 1
-    page.locator("#acLanes .ac-bar.ag-council").click()
-    det = page.locator("#acDetail")
-    ans = det.locator(".ac-ans")
-    assert ans.count() == 2 and "A1" in ans.nth(0).inner_text() and "A2" in ans.nth(1).inner_text()
-    # the fake chair echoes its prompt, which asks it to cite [A1], [A2]: each is a link to that answer
-    cite = det.locator(".ac-chair .ac-cite").first
-    cite.wait_for()
-    n = cite.get_attribute("data-n")
-    cite.click()
-    assert page.evaluate("document.activeElement.id") == "ac-ans-" + n
 
 
 def test_files_holds_the_explorer_and_output_folder_and_hands_them_back(page, ember):

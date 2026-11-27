@@ -11,8 +11,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from test_browser import ember, page, _new_task  # noqa: F401 (fixtures)
-from test_browser_team import open_thread_task, send, settled
+from test_browser import ember, page, _new_task, send, settled, thread_task  # noqa: F401 (fixtures)
 
 
 def to_conversation(page):
@@ -63,7 +62,7 @@ def test_the_thread_is_a_manuscript_with_a_spine_margins_and_a_left_column(page,
     plan = alpha / ".claude" / "plan.md"
     plan.write_text("# Plan\n- [ ] keep the never-treated units\n- [x] find where they leave\n")
     (alpha / "notes.md").write_text("one\n")
-    open_thread_task(page, alpha)                                # Codex answers "hello"
+    thread_task(page, alpha, stay_in_panes=True)                                # Codex answers "hello"
     send(page, "@claude name three risks")
     settled(page, 2)
     (alpha / "notes.md").write_text("one\ntwo\n")
@@ -123,7 +122,7 @@ def test_the_thread_is_a_manuscript_with_a_spine_margins_and_a_left_column(page,
 
 def test_a_claude_runs_transcript_gives_a_row_per_request_and_its_context_share(page, ember):
     alpha = ember["home"] / "Alpha"
-    open_thread_task(page, alpha)
+    thread_task(page, alpha, stay_in_panes=True)
     send(page, "@claude look at the panel")
     settled(page, 2)
     run = page.evaluate("THR.th.runs.find(r => r.agent === 'claude')")
@@ -150,7 +149,7 @@ def test_a_claude_runs_transcript_gives_a_row_per_request_and_its_context_share(
 
 def test_a_folder_without_a_plan_offers_to_create_one(page, ember):
     beta = ember["home"] / "Beta"
-    open_thread_task(page, beta)
+    thread_task(page, beta, stay_in_panes=True)
     to_conversation(page)
     page.locator("#tkplan [data-plancreate]").click()
     page.wait_for_function("() => /Plan|no steps/.test($('#tkplanH').textContent) && !$('#tkplan [data-plancreate]')")
@@ -168,7 +167,7 @@ def test_a_single_agent_task_reads_as_a_manuscript_with_estimated_rows(page, emb
 
 
 def test_the_side_columns_fold_into_drawers_and_a_phone_has_one_column(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     page.set_viewport_size({"width": 1200, "height": 800})
     to_conversation(page)
     assert page.locator("#tkside").is_visible() and not page.locator("#tkteam").is_visible()

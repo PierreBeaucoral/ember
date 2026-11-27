@@ -10,8 +10,7 @@ Ask about selection sending the files' paths, a 400-file project capped, and the
 """
 import json
 
-from test_browser import ember, page  # noqa: F401 (fixtures)
-from test_browser_team import open_thread_task, settled
+from test_browser import ember, page, settled, thread_task  # noqa: F401 (fixtures)
 
 NODES = "#scr-graph .gx-node"
 
@@ -110,7 +109,7 @@ def test_a_folder_draws_searches_selects_and_moves_by_keyboard(page, ember):
 def test_a_task_shows_its_changes_agent_activity_and_asks_with_paths(page, ember):
     folder = ember["home"] / "Proj"
     small_project(folder)                                    # before the task: the snapshot is the baseline
-    open_thread_task(page, folder)
+    thread_task(page, folder, stay_in_panes=True)
     page.evaluate("setScreen('graph')")
     page.wait_for_selector("#gxtext:not([disabled])")
     page.wait_for_function("() => /hello/.test($('#gxthread').textContent)")   # the task's messages

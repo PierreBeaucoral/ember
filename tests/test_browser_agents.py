@@ -3,12 +3,13 @@
 Run:  EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_agents.py
 Same harness as tests/test_browser.py (throwaway home; fake claude, codex,
 opencode and pi). New chats use one choice of agent and model; Codex and
-OpenCode chats live in the Session pane and the sidebar, are followed while
-on screen, and give the pane back to Claude's timeline when a session opens.
+OpenCode chats (and a project's + chat with Claude Code) live in the Session
+pane and the sidebar, are followed while on screen, and give the pane back to
+Claude's timeline when a session opens.
 """
 import json
 
-from test_browser import ember, page  # noqa: F401 (fixtures)
+from test_browser import ember, page, send, settled, thread_task  # noqa: F401 (fixtures)
 
 
 def choose(page, agent, model=None):
@@ -186,23 +187,132 @@ def test_a_chat_outside_any_project_is_listed_under_other_agent_chats(page, embe
     assert page.evaluate("TK.inPane && TK.cur.cwd") == str(elsewhere)
 
 
+def test_history_opens_local_chats_and_continues_the_same_session(page, ember):
+    codex_dir = ember["home"] / "Codex-only"
+    zai_dir = ember["home"] / "Zai-only"
+    codex_dir.mkdir()
+    zai_dir.mkdir()
+    codex = page.evaluate("cwd => api('/api/codex/start', {cwd, text: 'codex history', model: 'gpt-x'})", str(codex_dir))
+    zai = page.evaluate("cwd => api('/api/opencode/start', {cwd, text: 'zai history', model: 'zai-coding-plan/glm-5.4'})", str(zai_dir))
+    page.wait_for_function("""async ([cwd, id]) => {
+        const params = new URLSearchParams({provider: 'opencode', cwd, id});
+        const {messages} = await api('/api/task/messages?' + params);
+        return messages.some(m => m.text === 'echo: zai history');
+    }""", arg=[str(zai_dir), zai["session"]["id"]])
+
+    page.locator('#areatabs [data-area="history"]').click()
+    sidebar = page.locator("#tree")
+    sidebar.get_by_text("Codex-only", exact=True).wait_for()
+    sidebar.get_by_text("Zai-only", exact=True).wait_for()
+    sidebar.get_by_text("Alpha", exact=True).click()
+    sidebar.locator(".sess", has_text="alpha chat").wait_for()
+    page.locator("#search").fill("glm-5.4")
+    zai_row = sidebar.locator(".sess", has_text="zai history")
+    zai_row.wait_for()
+    assert "z.ai" in zai_row.inner_text()
+    zai_row.click()
+    page.locator("#main").get_by_text("echo: zai history", exact=True).wait_for()
+    assert page.evaluate("api('/api/tasks').then(r => r.tasks.length)") == 0
+
+    page.locator("#search").fill("")
+    sidebar.get_by_text("Codex-only", exact=True).click()
+    codex_row = sidebar.locator(".sess", has_text="codex history")
+    codex_row.click()
+    page.locator("#main").get_by_text("echo: codex history", exact=True).wait_for()
+    page.locator("#historyContinue").click()
+    page.wait_for_function("() => TK.inPane && $('#tkconv').textContent.includes('echo: codex history')")
+    assert page.evaluate("tkSession(TK.cur).id") == codex["thread"]["id"]
+    assert codex_row.count() == 1
+    page.locator("#tktext").fill("same thread")
+    page.locator("#tktext").press("Enter")
+    page.wait_for_function("() => $('#tkconv').textContent.includes('echo: same thread')")
+    assert page.evaluate("api('/api/codex/threads').then(r => r.data.length)") == 1
+    page.wait_for_function("() => HIST.sources.every(s => !s.loading) && !TEAM.loading && TK.diffFor === TK.cur.id")
+    page.reload()
+    page.locator('#areatabs [data-area="history"]').click()
+    sidebar.get_by_text("Codex-only", exact=True).click()
+    codex_row.wait_for()
+    assert codex_row.count() == 1
+    page.wait_for_function("() => HIST.sources.every(s => !s.loading)")
+
+
+def test_history_list_survives_an_unavailable_provider(page, ember):
+    page.route("**/api/history?source=opencode", lambda r: r.fulfill(status=502, json={"error": "unavailable"}))
+    page.locator('#areatabs [data-area="history"]').click()
+    page.get_by_role("button", name="Retry OpenCode history").wait_for()
+    page.locator("#tree").get_by_text("Alpha", exact=True).click()
+    page.locator("#tree .sess", has_text="alpha chat").click()
+    page.wait_for_function("() => VIEW && VIEW.s")
+    page.wait_for_function("() => HIST.sources.every(s => !s.loading)")
+
+
+def test_history_keeps_a_mixed_agent_task_as_one_conversation(page, ember):
+    thread_task(page, ember["home"] / "Alpha", text="codex main chat", stay_in_panes=True)
+    send(page, "@claude read the note")
+    settled(page, 2)
+    page.evaluate("loadTasks()")
+    page.wait_for_function("() => TK.cur.sessions.some(s => s.provider === 'claude')")
+    task_id = page.evaluate("TK.cur.id")
+    page.evaluate("id => api('/api/tasks', {id, archived: true}).then(loadTasks)", task_id)
+    page.locator('#areatabs [data-area="history"]').click()
+    sidebar = page.locator("#tree")
+    row = sidebar.locator(".sess", has_text="codex main chat")
+    row.wait_for()
+    assert row.count() == 1
+    assert all(label in row.inner_text() for label in ("Codex", "Claude Code", "archived"))
+    row.click()
+    page.wait_for_function("""id => TK.inPane && TK.cur.id === id &&
+        ['codex main chat', 'read the note'].every(t => $('#tkconv').textContent.includes(t))""", arg=task_id)
+    page.wait_for_function("() => HIST.sources.every(s => !s.loading) && !TEAM.loading && TK.diffFor === TK.cur.id")
+
+
 def test_a_projects_plus_chat_asks_for_the_model(page, ember):
     alpha = ember["home"] / "Alpha"
+    # in the Workspace too: the row's + shows on hover and opens the model menu
+    page.evaluate("setLayout('workspace')")
+    row = page.locator("#tree .proj", has=page.locator(f'.name[title="{alpha}"]'))
+    row.hover()
+    row.locator(".cli").click()
+    page.wait_for_selector("#menu")
+    assert page.locator("#menu [role=menuitemradio]").count() > 0
+    assert page.locator("#treeN").inner_text() == "2"                   # the Projects label counts
+    page.keyboard.press("Escape")
     page.evaluate("setLayout('panes')")
     plus = page.locator("#tree .proj", has=page.locator(f'.name[title="{alpha}"]')).locator(".cli")
 
     # Claude Code: its models, the current one ticked; the pick is kept for new chats
+    # and opens the Tasks chat with it (as Codex and OpenCode do), not a terminal
     plus.dispatch_event("click")
     page.wait_for_selector("#menu")
     items = page.locator("#menu [role=menuitemradio]")
     assert items.first.inner_text().startswith("✓") and "default model" in items.first.inner_text()
     page.locator("#menu [role=menuitemradio]", has_text="Sonnet").click()
     assert page.evaluate("chatOpts().model") == "sonnet"
-    page.wait_for_function("async () => (await api('/api/term/list')).some(t => t.kind === 'claude')", timeout=10000)
+    page.wait_for_function("() => /Sonnet · Alpha/.test($('#tkmeta').textContent)")
+    assert page.evaluate("[TK.draft.agent, TK.draft.model, TK.draft.cwd]") == ["claude", "sonnet", str(alpha)]
+    assert page.locator("#tktitle").inner_text() == "New chat with Claude Code"
+    assert page.evaluate("state.layout") == "panes" and page.evaluate("TK.inPane")
+
+    # the first message runs Claude Code there, with the model picked
+    page.locator("#tktext").fill("hello from history")
+    page.locator("#tktext").press("Enter")
+    page.wait_for_function("() => TK.cur && TK.inPane"
+                           " && /echo:[\\s\\S]*hello from history/.test($('#tkconv').textContent)", timeout=30000)
+    ran = json.loads((ember["home"] / "claude-headless-ran.json").read_text().strip().splitlines()[-1])
+    assert ran["flags"]["--model"] == "sonnet" and ran["cwd"] == str(alpha)
+    no_terminal = "api('/api/term/list').then(l => !l.some(t => t.kind === 'claude'))"
+    assert page.evaluate(no_terminal)                                   # + chat opened no terminal
 
     # Codex: the account's models; picking one starts the chat with it
     choose(page, "codex")
     plus.dispatch_event("click")
     page.locator("#menu [role=menuitemradio]", has_text="GPT-X").click()
-    page.wait_for_function("() => $('#cell-main').classList.contains('agentchat')")
+    page.wait_for_function("() => TK.draft && TK.draft.agent === 'codex' && $('#cell-main').classList.contains('agentchat')")
     assert page.evaluate("TK.draft.model") == "gpt-x" and page.evaluate("chatModel('codex')") == "gpt-x"
+
+    # the terminal stays one step away: + claude opens one in the folder picked
+    page.locator("#sbConsole").click()                          # the terminal lives in the console drawer
+    page.wait_for_selector("#btnClaudeHome")
+    page.locator("#btnClaudeHome").click()
+    page.locator(f'#menu [role=menuitem][title="{alpha}"]').click()
+    page.wait_for_function("async () => !(%s)" % no_terminal, timeout=10000)

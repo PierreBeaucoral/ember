@@ -4,8 +4,7 @@ Run: EMBER_BROWSERS=chromium,webkit python3 -m pytest -q tests/test_browser_task
 """
 import json
 
-from test_browser import ember, page, sync_api, transcript  # noqa: F401 (fixtures)
-from test_browser_team import open_thread_task, settled
+from test_browser import ember, page, settled, show_task_list, sync_api, thread_task, transcript  # noqa: F401 (fixtures)
 
 
 def test_the_claude_sidebar_row_opens_and_collapses_its_subagents(page, ember):
@@ -33,8 +32,7 @@ def test_the_claude_sidebar_row_opens_and_collapses_its_subagents(page, ember):
     page.locator('#areatabs [data-area="tasks"]').click()            # the task tabs show inside Tasks
     conversation = page.locator('#tasktabs [data-screen="conversation"]')
     conversation.click()
-    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
-        page.locator("#tkListToggle").click()
+    show_task_list(page)
     page.locator(f'#tklist [data-task="{task["id"]}"]').click()
     page.locator("#tkListToggle").click()                          # picking a task folds the list again
     row = page.locator('#tkagents button.tkagc[data-subs="claude"]')
@@ -68,7 +66,7 @@ def test_the_claude_sidebar_row_opens_and_collapses_its_subagents(page, ember):
 
 
 def test_a_live_thread_update_keeps_the_finished_runs_activity_open(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     settled(page, 1)
     page.locator('#areatabs [data-area="tasks"]').click()
     page.locator('#tasktabs [data-screen="conversation"]').click()

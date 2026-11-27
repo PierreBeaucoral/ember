@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-sync_api = pytest.importorskip("playwright.sync_api")
-import test_browser  # noqa: E402  (same folder: its serve() starts the server)
+pytest.importorskip("playwright.sync_api")
+import test_browser  # noqa: E402  (same folder: its serve(), _page())
 
 ROOT = Path(__file__).resolve().parent.parent
 N = 500
@@ -74,22 +74,10 @@ def ember():
 
 @pytest.fixture
 def page(ember):
-    with sync_api.sync_playwright() as pw:
-        browser = pw.chromium.launch()
-        pg = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
-        errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(ember["url"] + "/launch?k=" + ember["token"])
-        pg.evaluate("localStorage.setItem('ember-simple', '0'); localStorage.setItem('ember-tour-seen', '1')")
-        pg.wait_for_function("() => typeof AD !== 'undefined' && AD.list.length > 0")
-        pg.evaluate("localStorage.setItem('cdl-addons-quiet', missingIds())")
-        pg.reload()
-        pg.wait_for_function("() => typeof openSession === 'function'")
+    for pg in test_browser._page("chromium", ember):      # Chromium only, as before
         pg.evaluate(f"openSession({json.dumps(ember['slug'])}, {json.dumps(ember['sid'])})")
         pg.wait_for_selector("#chart .cplot")
         yield pg
-        browser.close()
-        assert not errors, errors
 
 
 def in_chart(pg):

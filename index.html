@@ -27,10 +27,10 @@
     --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     --sans: "Public Sans", "Instrument Sans", -apple-system, "Segoe UI", sans-serif;
     --serif: "Source Serif 4", Charter, Georgia, serif;
-    /* the left rail (design 2026-11-27): always dark, whatever the theme */
-    --rail: 0px; --top-h: 48px; --railbg: #151412; --railfg: #b9b4ac; --railhi: #2c2a27; --railline: #302f2b; --railon: #fffaf2;
-    --coral: #ff6f5e; --coral-hi: #ff7b6b; --on-coral: #211714; --tipbg: #111111; --white: #ffffff;
-    --you: #756b62; --you-hi: #857a70;
+    /* the dark console look (the Activity test console): always dark, whatever the theme */
+    --top-h: 48px; --railbg: #151412; --railfg: #b9b4ac; --railline: #302f2b;
+    --coral: #ff6f5e; --on-coral: #211714; --white: #ffffff;
+    --you: #756b62;
     /* agent avatars: a pastel fill and its ink, the same in every theme */
     --av-codex: #d8f8d1; --av-codex-ink: #244d27; --av-claude: #ffd0bc; --av-claude-ink: #6c321d;
     --av-opencode: #cbdcfb; --av-opencode-ink: #293f65; --av-pi: #e6dcfb; --av-pi-ink: #3d2a66;
@@ -77,31 +77,23 @@
   .ico { width:16px; height:16px; flex:none; vertical-align:-3px; }
   html, body { height:100%; overflow:hidden; }
   body { margin:0; background:var(--bg); color:var(--fg);
-         font:var(--fs-body)/1.55 var(--sans); padding-left:var(--rail); }
+         font:var(--fs-body)/1.55 var(--sans); }
   a { color: var(--accent); text-decoration: none; }
 
   #app { display:flex; height:calc(100vh - 24px - var(--top-h)); }
   /* Home: a start page instead of the panes */
   #home { display:none; height:calc(100vh - 24px - var(--top-h)); }
   body.lay-home #app { display:none; }
-  body.lay-home #home { display:grid; grid-template-columns:minmax(0, 1fr) 340px; }
-  #homenav { display:none; flex-direction:column; background:var(--panel); border-right:1px solid var(--border); overflow-y:auto;
-             padding:18px 14px 14px; gap:2px; }
-  .hnav { display:flex; justify-content:space-between; align-items:center; text-align:left; background:none;
-          border:0; color:var(--dim); font:inherit; font-size:var(--fs-meta); padding:6px 10px; border-radius:var(--r-m); cursor:pointer; }
-  .hnav:hover { color:var(--fg); background:var(--panel2); }
-  .hnav[aria-current="page"] { color:var(--fg); background:var(--soft); box-shadow:inset 2px 0 0 var(--accent); }
-  .hnavgap { flex:1; }
+  body.lay-home #home { display:grid; }
   #homemain { overflow-y:auto; padding:30px 36px 48px; }
-  #homemain > * { max-width:820px; }
-  #homeside { overflow-y:auto; padding:28px 20px 40px 0; display:flex; flex-direction:column; gap:16px; }
+  #homeside { overflow-y:auto; display:flex; flex-direction:column; }
   .hcard { background:var(--panel); border:1px solid var(--border); border-radius:var(--r-l); padding:16px 18px; }
   .hcard + .hcard, .hsection { margin-top:28px; }
   #homeside > * { margin:0; }
   .htitle { margin:0 0 6px; color:var(--fg); font-size:var(--fs-body); font-weight:650; }
   summary.htitle { cursor:pointer; }
   #htourwrap:not([open]) > summary.htitle { color:var(--dim); font-weight:500; }
-  .hcard h2 { margin:6px 0 4px; font-size:var(--fs-title); font-weight:600; line-height:1.3; }
+  .hcard h2 { margin:6px 0 4px; line-height:1.3; }
   .hcard p { margin:6px 0; }
   .hmeta { color:var(--dim); font-size:var(--fs-meta); display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
   .hquote { color:var(--fg); border-left:2px solid var(--border-strong); margin:12px 0; font-size:var(--fs-meta); line-height:1.5;
@@ -109,11 +101,11 @@
   .hprog { display:flex; align-items:center; gap:10px; font-size:var(--fs-meta); color:var(--dim); margin-top:8px; }
   .hprog .planprog { max-width:200px; height:6px; }
   .hact { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:14px; }
-  .hact select { background:var(--bg); color:var(--fg); border:1px solid var(--border-strong); border-radius:var(--r-m);
+  .hact select { color:var(--fg); border:1px solid var(--border-strong); border-radius:var(--r-m);
                  font:inherit; font-size:var(--fs-meta); padding:5px 8px; max-width:100%; }
   .htable { width:100%; border-collapse:collapse; font-size:var(--fs-meta); margin-top:8px; }
-  .htable th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
-  .htable td { padding:8px; border-bottom:1px solid var(--border); white-space:nowrap; color:var(--dim); }
+  .htable th { text-align:left; border-bottom:1px solid var(--border); }
+  .htable td { border-bottom:1px solid var(--border); white-space:nowrap; color:var(--dim); }
   .htable td:first-child { color:var(--fg); white-space:normal; width:55%; font-weight:600; }
   .htable tr[data-id] { cursor:pointer; }
   .htable tr[data-id]:hover td { background:var(--panel2); }
@@ -138,64 +130,55 @@
   #htour p { font-size:var(--fs-meta); line-height:1.5; max-width:640px; }
   #htour .tstep { color:var(--dim); font-size:var(--fs-meta); margin-left:auto; }
   @media (width < 1100px){
-    body.lay-home #home { grid-template-columns:minmax(0, 1fr); overflow-y:auto; }
+    body.lay-home #home { overflow-y:auto; }
     #homemain, #homeside { overflow:visible; }
-    #homeside { grid-column:1; padding:0 32px 40px; }
+    #homeside { grid-column:1; }
   }
   /* Task: a task's conversation with a docked composer; its tasks on the
      left; Review changes (the #gd dialog, docked) on the right */
   #taskview { display:none; height:calc(100vh - 24px - var(--top-h)); }
   body.lay-task #app { display:none; }
   body.lay-task #taskview { display:grid; grid-template-columns:240px minmax(0, 1fr); }
-  body.lay-task.tk-review #taskview { grid-template-columns:240px minmax(0, 1fr) min(560px, 40vw); }
   #tklist { background:var(--panel); border-right:1px solid var(--border); display:flex; flex-direction:column;
             padding:18px 14px 14px; gap:0; overflow-y:auto; }
   #tklist > .btn { justify-content:center; margin-bottom:8px; }
   .tkgroup { margin:10px 0 2px; padding:8px 6px 0; border-top:1px solid var(--border); }
-  .tkrow { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:0; color:var(--fg);
-           font:inherit; font-size:var(--fs-meta); padding:6px 8px; border-radius:var(--r-m); cursor:pointer; }
+  .tkrow { display:flex; width:100%; text-align:left; background:none; color:var(--fg);
+           font:inherit; font-size:var(--fs-meta); cursor:pointer; }
   .tkrow:hover { background:var(--panel2); }
-  .tkrow[aria-current="true"] { background:var(--soft); box-shadow:inset 2px 0 0 var(--accent); }
   .tkrow span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .tkdot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--dim); }
   .tkdot.need { background:var(--accent); border-radius:1px; transform:rotate(45deg); }   /* shape, not only colour */
   .tkdot.work { background:var(--accent); }
   #tkmain { display:flex; flex-direction:column; min-width:0; min-height:0; container-type:inline-size; position:relative; }
   /* a narrow header (Review docked beside it) puts its actions under the title, not the title in a column */
-  .tkhead { display:flex; align-items:flex-start; gap:10px; padding:20px 28px 6px; flex-wrap:wrap; }
-  .tkhead .grow { flex:1 1 360px; min-width:0; }
-  .tkacts { display:flex; gap:10px; align-items:center; flex:none; }
+  .tkhead { display:flex; }
+  .tkacts { display:flex; align-items:center; flex:none; }
   #tktitle { margin:0; font-weight:600; font-size:var(--fs-body); line-height:1.3; letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #tkmeta { margin-top:4px; }
   .tkstat { padding:1px 8px; border-radius:var(--r-l); background:var(--panel2); color:var(--fg); }
   #tkconv { overflow-y:auto; flex:none; min-height:0; overflow:visible; max-width:880px; margin:0 auto; padding:22px 28px 8px; }
-  #tkconv > * { max-width:760px; }
   .tkmsg { display:grid; grid-template-columns:32px minmax(0, 1fr); gap:10px; margin:16px 0; }
   .tkmsg b { display:block; font-size:var(--fs-meta); }
   .tkmsg .tkbody { white-space:pre-wrap; overflow-wrap:anywhere; }
-  .tktool { margin:4px 0 4px 42px; color:var(--dim); font:var(--fs-meta)/1.5 var(--mono); overflow-wrap:anywhere; }
-  .tkask { margin:12px 0 12px 42px; padding:12px 14px; border:1px solid var(--accent); border-radius:var(--r-l); background:var(--soft); }
+  .tktool { color:var(--dim); font:var(--fs-meta)/1.5 var(--mono); overflow-wrap:anywhere; }
+  .tkask { padding:12px 14px; border:1px solid var(--accent); border-radius:var(--r-l); }
   .tkask code { display:block; margin:6px 0 10px; white-space:pre-wrap; font-size:var(--fs-meta); }
-  #tkcomposer { margin:10px 28px 18px; max-width:760px; display:flex; gap:8px; align-items:flex-end; padding:8px 8px 8px 12px; border:1px solid var(--border-strong); border-radius:var(--r-l); background:var(--panel);
+  #tkcomposer { max-width:760px;
                 position:relative; }
-  #tkcomposer:focus-within { border-color:var(--focus); }
-  #tktext { flex:1; resize:none; min-height:40px; max-height:200px; background:none; border:0; outline:none;
+  #tktext { flex:1; resize:none; max-height:200px; background:none; border:0; outline:none;
             color:var(--fg); font:inherit; }
-  #tkempty { margin:60px auto; max-width:460px; text-align:center; color:var(--dim); }
   #tknew label { display:block; margin:10px 0 4px; font-size:var(--fs-meta); color:var(--dim); }
   #tknew select, #tknew textarea, #tknew input[type=text] { width:100%; background:var(--bg); color:var(--fg); font:inherit;
             border:1px solid var(--border-strong); border-radius:var(--r-m); padding:6px 8px; }
   /* Review changes docked as the task's right column, or a drawer on a narrow window */
   dialog.gd.docked { position:fixed; inset:var(--top-h) 0 22px auto; width:min(560px, 40vw); height:auto; max-height:none;
                      margin:0; border-radius:0; border-width:0 0 0 1px; box-shadow:none; z-index:5; }
-  dialog.gd.drawer { position:fixed; inset:0 0 0 auto; width:min(560px, 94vw); height:100vh; max-height:100vh;
-                     margin:0; border-radius:var(--r-l) 0 0 var(--r-l); }
-  dialog.gd.docked .gdmain, dialog.gd.drawer .gdmain { flex-direction:column; }
-  dialog.gd.docked .gdfiles, dialog.gd.drawer .gdfiles { width:auto; max-height:30%; border-right:0; border-bottom:1px solid var(--border); }
+  dialog.gd.drawer { position:fixed; inset:0 0 0 auto; height:100vh; max-height:100vh;
+                     margin:0; }
+  dialog.gd.docked .gdfiles, dialog.gd.drawer .gdfiles { width:auto; border-right:0; }
   @media (width < 1100px){
-    body.lay-task #taskview, body.lay-task.tk-review #taskview { grid-template-columns:minmax(0, 1fr); }
-    #tklist { position:fixed; inset:var(--top-h) auto 24px var(--rail); width:260px; z-index:6; box-shadow:0 10px 40px var(--shadow); }
-    #tklist:not(.open) { display:none; }
+    #tklist { position:fixed; inset:var(--top-h) auto 24px 0; z-index:6; box-shadow:0 10px 40px var(--shadow); }
   }
   @media (width >= 1100px){ #tkListToggle { display:none; } }
   /* a Codex or OpenCode chat in the Session pane (All panes, Workspace): the task's
@@ -203,11 +186,9 @@
   #cell-main.agentchat > #sheadbox, #cell-main.agentchat > #headgrip, #cell-main.agentchat > #main { display:none; }
   #cell-main > #tkmain { flex:1; }
   #cell-main #tkListToggle { display:none; }
-  #cell-main .tkhead { padding:12px 18px 4px; }
   #cell-main #tkconv { padding:14px 18px 8px; }
   #cell-main #tksum { margin:0 auto; padding:0 18px 20px; }
   #cell-main #tkcomposer { margin:0 auto; }
-  .sess .agentmark { color:var(--dim); font-size:var(--fs-meta); margin-right:4px; }
   .agentpick { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:8px 10px; align-items:center; margin-bottom:12px; }
   .agentpick label { font-size:var(--fs-meta); color:var(--dim); }
   .agentpick select { width:100%; background:var(--bg); color:var(--fg); font:inherit;
@@ -222,10 +203,8 @@
   .thmsg .who { font-size:var(--fs-meta); color:var(--dim); }
   .thmsg .tkbody { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:2px; }
   .run { margin:10px 0; padding:10px 12px; border:1px solid var(--border); border-radius:var(--r-l); background:var(--panel); }
-  .run.on { box-shadow:0 0 0 2px var(--focus); }
   .run .rh { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .run .rh b { font-size:var(--fs-body); }
-  .run .runmeta { color:var(--dim); font-size:var(--fs-label); }
   .run .rbody { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:6px; }
   .run .rerr { color:var(--err); margin-top:6px; font-size:var(--fs-meta); }
   .pill { font-size:var(--fs-meta); padding:1px 8px; border-radius:var(--r-l); background:var(--panel2); color:var(--fg); }
@@ -237,18 +216,17 @@
     margin-right:5px; vertical-align:-1px; background:currentColor; -webkit-mask:var(--glyph) center / contain no-repeat;
     mask:var(--glyph) center / contain no-repeat; }
   .where.local { color:var(--ok); }
-  .run details { margin-top:6px; }
-  .run summary { cursor:pointer; color:var(--dim); font-size:var(--fs-meta); }
+  .run summary { cursor:pointer; color:var(--dim); }
   .act { margin:6px 0 0 14px; font-size:var(--fs-meta); }
   .act h5 { margin:8px 0 2px; font-size:var(--fs-meta); color:var(--dim); font-weight:600; }
   .act pre { white-space:pre-wrap; max-height:220px; overflow:auto; background:var(--bg); padding:6px 8px;
              border-radius:var(--r-m); margin:0; font:var(--fs-meta)/1.45 var(--mono); }
   .act li { list-style:none; margin:1px 0; font-family:var(--mono); }
   .act .na { color:var(--dim); font-style:italic; }
-  .run .ract { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+  .run .ract { align-items:center; flex-wrap:wrap; }
   .run .ract label { color:var(--dim); display:flex; gap:4px; align-items:center; font-size:var(--fs-label); }
-  .council { margin:12px 0; padding:10px; border-left:2px solid var(--accent); }
-  .council .q { font-weight:600; margin-bottom:6px; }
+  .council { border-left:2px solid var(--accent); }
+  .council .q { font-weight:600; }
   .council .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; }
   .council .grid .run { margin:0; }
   .council .grid .rbody { max-height:260px; overflow:auto; }
@@ -299,14 +277,7 @@
     max-width:740px; margin-left:auto; margin-right:auto; }
   body.lay-workspace #chart { max-width:780px; }
   body.lay-workspace .backlink { display:block; }
-  /* the terminal folds down to its bar */
-  #colL.termhidden #cell-term { height:auto; }
-  #colL.termhidden #termbody, #colL.termhidden #hsplitL { display:none; }
-  /* no terminal open: the pane is just its bar (simple mode keeps the guidance below it) */
-  body:not(.simple) #colL.termnone #cell-term { height:auto; }
-  body:not(.simple) #colL.termnone #termbody, body:not(.simple) #colL.termnone #hsplitL,
-  body:not(.simple) #colL.termnone #termHide { display:none; }
-  #sidebar { width:248px; min-width:170px;
+  #sidebar { min-width:170px;
              background:var(--panel); display:flex; flex-direction:column; }
 
   /* RStudio-style workspace: two independent columns, each with its own
@@ -317,7 +288,7 @@
   #colL { flex:1; }
   #colR { width: var(--col2, 320px); min-width:300px; flex:none; }
   #cell-main, #cell-usage { flex:1; min-height:0; }
-  #cell-term { height: var(--rowL, 40%); flex:none; background:var(--termbg); }
+  #cell-term { background:var(--termbg); }
   #cell-plan { height: var(--rowP, 30%); flex:none; }
   #cell-viz  { height: var(--rowR, 45%); flex:none; }
   /* separators read as 1px lines; the grip around them is 5px wide */
@@ -338,7 +309,7 @@
   #workspace.maxed .col:has(.cell.maxed) { flex:1; width:auto !important; }
   #workspace.maxed .col:has(.cell.maxed) > *:not(.maxed) { display:none; }
   #workspace.maxed .cell.maxed { flex:1; height:auto !important; }
-  .qhead { padding:6px 10px; font-size:var(--fs-meta); font-weight:600; letter-spacing:.2px; color:var(--fg); border-bottom:1px solid var(--border); flex:none; display:flex; align-items:center; gap:8px; background:var(--panel);
+  .qhead { font-size:var(--fs-meta); font-weight:600; letter-spacing:.2px; color:var(--fg); border-bottom:1px solid var(--border); flex:none; display:flex; align-items:center; gap:8px;
            overflow:hidden; }
   .cell:focus-within > .qhead { box-shadow: inset 0 -2px 0 var(--focus); }
   .qtitle, .ptab, .vtab { font-size:var(--fs-label); font-weight:600; letter-spacing:var(--track-label);
@@ -367,20 +338,20 @@
   #search:focus { outline:2px solid var(--focus); outline-offset:1px; border-color:var(--accent); }
 
   #tree { overflow-y:auto; flex:1; padding:2px 0 8px; display:flex; flex-direction:column; gap:2px; }
-  .proj { padding:6px 12px; cursor:pointer; }
+  #historySources { flex:none; display:flex; flex-direction:column; align-items:flex-start; gap:3px; }
+  .proj { cursor:pointer; }
   .proj:hover { background:var(--panel2); }
   .proj.open .name { color:var(--fg); }
-  .proj .name { font-weight:600; font-size:var(--fs-meta); overflow:hidden;
+  .proj .name { font-size:var(--fs-meta); overflow:hidden;
                 text-overflow:ellipsis; white-space:nowrap; }
   .proj .sub { color:var(--dim); font-size:var(--fs-label); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .proj .livedot, .sess .livedot { margin-right:0; flex:none; }
-  .sess { padding:5px 12px 5px 22px; cursor:pointer; font-size:var(--fs-meta); }
+  .sess { cursor:pointer; font-size:var(--fs-meta); }
   .sess:hover { background:var(--panel2); }
-  .sess.active { background:var(--soft); box-shadow:inset 2px 0 0 var(--accent); }
   .sess .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .sess .m { color:var(--dim); font-size:var(--fs-label); }
   .sess .m .on { color:var(--ok); }
-  .memlink { padding:4px 12px 4px 22px; font-size:var(--fs-meta); color:var(--accent); cursor:pointer; }
+  .memlink { font-size:var(--fs-meta); color:var(--accent); cursor:pointer; }
   .memlink:hover { background:var(--panel2); }
 
   /* session header: its own resizable strip above the scrolling timeline */
@@ -399,23 +370,21 @@
   .shproj { font-size:var(--fs-meta); color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #shead .shtitle h2 { margin:0; line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
                        font-size:var(--fs-head); font-weight:650; letter-spacing:-.01em; }
-  .shact { display:flex; gap:4px; align-items:center; flex:none; }
+  .shact { display:flex; align-items:center; flex:none; }
   #shead .shmeta { display:flex; flex-wrap:wrap; align-items:center; margin-top:4px; }
   .shmeta b { color:var(--fg); font-weight:500; }
   .stats > span::before, .shmeta .cachet:not(:empty)::before { content:"·"; margin:0 7px; color:var(--dim); }
   .livedot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--ok);
              margin-right:5px; vertical-align:1px; }
-  .shbar { margin-top:8px; display:flex; align-items:center; gap:8px; font-size:var(--fs-meta); min-width:0; }
+  .shbar { display:flex; align-items:center; gap:8px; font-size:var(--fs-meta); min-width:0; }
   .shbar > * { flex:none; }
   .shbar .chips { flex-wrap:nowrap; }
   .shbar .keyhint { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .seg { display:inline-flex; gap:2px; border:1px solid var(--border-strong); border-radius:var(--r-m); border-color:var(--border); background:var(--panel); padding:2px; }
-  .seg button { background:none; border:0; color:var(--dim); font:inherit; padding:2px 10px;
-                border-radius:var(--r-s); cursor:pointer; }
-  .seg button[aria-checked="true"] { background:var(--panel2); color:var(--fg); }
+  .seg button { background:none; border:0; color:var(--dim); font:inherit; cursor:pointer; }
   .shbar .btn-quiet { padding:3px 8px; font-size:var(--fs-meta); }
   .hstats .stat { background:var(--panel); border:1px solid var(--border); border-radius:var(--r-m);
-          padding:4px 10px; font-size:var(--fs-meta); }
+          padding:4px 10px; }
   .hstats .stat b { color:var(--fg); font-family:var(--mono); }
   .chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
   .chips .label { margin-right:2px; }
@@ -515,9 +484,7 @@
   /* turns: one card per prompt (header, one-line rows, final answer) */
   /* a turn: the prompt and the answer as plain text under a coloured name,
      the steps between them folded into one summary line over a thin rule */
-  .turn { margin:16px 0 22px; }
-  #timeline .turn > .entry { margin:6px 0; border:0; border-radius:0; background:transparent; overflow:visible; }
-  #timeline .turn > .entry > .head { padding:0 0 2px; }
+  #timeline .turn > .entry { border:0; border-radius:0; background:transparent; overflow:visible; }
   #timeline .turn > .entry > .body { padding:0 0 2px; }
   #timeline .turn > .entry .tag { font-size:var(--fs-meta); letter-spacing:0; color:var(--fg); }
   .tcard { margin:4px 0; }
@@ -591,7 +558,6 @@
               font-size:var(--fs-meta); border-left:1px solid var(--border); background:var(--panel); }
   #ctxpanel[hidden] { display:none; }
   .cpanelhead { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
-  .cpsum { color:var(--fg); margin-bottom:4px; }
   .cpnote { color:var(--dim); font-size:var(--fs-label); margin:4px 0; }
   .cpcat { border-top:1px solid var(--border); padding:4px 0; }
   .cpcat > summary { display:flex; gap:6px; cursor:pointer; font-weight:600; color:var(--fg); }
@@ -673,8 +639,6 @@
   .agentcard .adesc { color:var(--dim); overflow:hidden; text-overflow:ellipsis;
                       white-space:nowrap; flex:1; min-width:60px; }
   .agentcard .caret { transition:transform .12s; }
-  .adot { width:6px; height:6px; border-radius:50%; flex:none; }
-  .adot.ok { background:var(--ok); } .adot.err { background:var(--err); }
   .astats { display:flex; gap:11px; flex:none; align-items:center; color:var(--dim); font-size:var(--fs-label); }
   .astats .cost { color:var(--tool); }
   .acbody { display:none; padding:2px 11px 10px; border-top:1px solid color-mix(in srgb, var(--think) 30%, var(--border)); }
@@ -759,7 +723,6 @@
   .rvitem { display:flex; gap:8px; align-items:flex-start; padding:5px 4px;
             border-radius:var(--r-m); }
   .rvitem.sel { background:var(--panel2); }
-  .rvitem .pg { flex:none; margin-top:4px; color:var(--dim); font-size:var(--fs-label); font-variant-numeric:tabular-nums; }
   #rvpager { display:inline-flex; align-items:center; gap:4px; font-size:var(--fs-meta); font-variant-numeric:tabular-nums; }
   .rvitem .n { flex:none; min-width:20px; height:20px; border-radius:var(--r-l); margin-top:3px;
                background:var(--err); color:var(--on-err); font-size:var(--fs-label); font-weight:600;
@@ -839,15 +802,14 @@
   .previewwrap.empty { flex:none; }
   /* popup menu (folder picker) */
   .menu { position:fixed; z-index:60; min-width:240px; max-width:min(430px,92vw);
-          max-height:62vh; overflow-y:auto; background:var(--panel2);
-          border:1px solid var(--border); border-radius:var(--r-m); padding:4px;
-          box-shadow:0 10px 28px var(--shadow); }
+          max-height:62vh; overflow-y:auto;
+          border:1px solid var(--border); }
   .menu .mi { font-size:var(--fs-meta); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
               padding:7px 10px; border-radius:var(--r-m); }
   .menu .mi:hover { background:var(--panel); color:var(--accent); }
   .menu .mi.mono { font-family:var(--mono); font-size:var(--fs-meta); }
-  .menu .hdr { padding:5px 9px 3px; color:var(--dim); font-size:var(--fs-label); font-weight:600; }
-  .menu .sep { height:1px; background:var(--border); margin:4px 2px; }
+  .menu .hdr { color:var(--dim); font-size:var(--fs-label); font-weight:600; }
+  .menu .sep { height:1px; background:var(--border); }
   .swatch { display:inline-flex; gap:2px; align-items:center; vertical-align:-2px;
             padding:2px 3px; margin-right:7px; border:1px solid; border-radius:var(--r-s); }
   .swatch i { width:7px; height:9px; border-radius:var(--r-s); display:block; }
@@ -890,7 +852,6 @@
   .ttab .x { color:var(--dim); font-size:var(--fs-meta); padding:0 2px; background:none; border:none;
              cursor:pointer; font-family:inherit; line-height:1; }
   .ttab .x:hover { color:var(--err); }
-  #termbtns { margin-left:auto; display:flex; gap:6px; }
   #termbody { flex:1; min-height:0; padding:4px 8px 8px; position:relative; }
   /* the card a Claude terminal leaves behind when it ends */
   #endcard { position:absolute; right:14px; bottom:14px; z-index:5; width:min(420px, calc(100% - 28px));
@@ -911,8 +872,7 @@
   #termbody > div:not(#endcard) { height:100%; width:100%; }
   .termbtn { cursor:pointer; }
   .projrow { display:flex; align-items:center; gap:6px; }
-  .projrow .cli { visibility:hidden; border-radius:var(--r-s); font-size:var(--fs-label); padding:0 6px;
-                  color:var(--accent); flex:none; }
+  .projrow .cli { visibility:hidden; font-size:var(--fs-label); flex:none; }
   .proj:hover .cli, .proj:focus .cli { visibility:visible; }
   .proj .grow { flex:1; min-width:0; }
   /* ---------- add-ons pane (modal) ---------- */
@@ -950,7 +910,7 @@
             padding:12px 20px 14px; gap:10px; }
   .adfoot label { color:var(--dim); font-size:var(--fs-meta); display:flex; gap:6px;
                   align-items:center; cursor:pointer; }
-  .adfoot .copy { margin-left:0; font-size:var(--fs-meta); padding:4px 12px; }
+  .adfoot .copy { margin-left:0; font-size:var(--fs-meta); }
 
   /* keyboard users see where they are; mouse clicks stay unringed */
   :focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
@@ -968,7 +928,7 @@
   #statusbar { height:24px; display:flex; align-items:stretch; overflow:hidden; border-top:1px solid var(--border); color:var(--dim);
                background:var(--panel); font:var(--fs-label)/23px var(--sans); }
   .sbseg { background:none; border:none; border-right:1px solid var(--border); color:inherit;
-           font:inherit; padding:0 9px; white-space:nowrap; cursor:pointer; min-width:0;
+           font:inherit; white-space:nowrap; cursor:pointer; min-width:0;
            max-width:300px; overflow:hidden; text-overflow:ellipsis; flex:none; }
   .sbseg:hover { color:var(--fg); background:var(--panel2); }
   .sbseg:focus-visible { outline-offset:-2px; }
@@ -1003,8 +963,8 @@
             flex-direction:column; gap:8px; max-width:min(420px, 92vw); }
   .toast { display:flex; align-items:flex-start; gap:8px; background:var(--panel);
            color:var(--fg); border:1px solid var(--border-strong);
-           border-left:3px solid var(--accent); border-radius:var(--r-l); padding:8px 8px 8px 12px;
-           font-size:var(--fs-meta); line-height:1.45; box-shadow:0 4px 16px var(--shadow);
+           border-left:3px solid var(--accent);
+           font-size:var(--fs-meta); line-height:1.45;
            animation:toastin .12s ease-out; }
   .toast[data-kind="ok"] { border-left-color:var(--ok); }
   .toast[data-kind="warn"] { border-left-color:var(--tool); }
@@ -1044,8 +1004,7 @@
   /* text composers show focus with the same 2px ring as every other control, not a 1px border swap */
   .mini-composer:focus-within, .gx-compose:focus-within, .gx-search:focus-within, .gx-ask:focus-within,
   #tkcomposer:focus-within { outline:2px solid var(--focus); outline-offset:1px; }
-  @media (width <= 900px){ #sidebar{ width:240px; min-width:200px; } }
-  @media (width <= 560px){ #app{ flex-direction:column; } #sidebar{ width:100%; max-height:45vh; border-right:none; border-bottom:1px solid var(--border); } }
+  @media (width <= 560px){ #app{ flex-direction:column; } #sidebar{ max-height:45vh; border-right:none; border-bottom:1px solid var(--border); } }
   /* ---------- simple mode + beginners' help (people coming from the Claude app) ----------
      body.simple: plain words, labels on icon buttons, expert parts hidden.
      .xfull / .xsimple: the two wordings of one control; .xadv: expert-only. */
@@ -1068,7 +1027,7 @@
   .ember-welcome .wsetup { text-align:left; margin-top:18px; }
   .wstep { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--border); margin:6px 0; color:var(--fg);
            border-color:var(--border); border-radius:var(--r-m); background:var(--bg); padding:9px 10px; }
-  .wstep .wico { flex:none; width:20px; text-align:center; }
+  .wstep .wico { flex:none; text-align:center; }
   .wstep .wtxt { flex:1; min-width:0; font-size:var(--fs-meta); line-height:1.45; }
   .wstep .wtxt small { display:block; color:var(--dim); font-size:var(--fs-meta); }
   .wstep .copy { margin:6px 0 0; }
@@ -1155,8 +1114,7 @@
   .usrc .note { color:var(--dim); font-size:var(--fs-label); margin-top:6px; }
 
   /* ==== design 2026-11-27 · foundation (quality_reports/plans/2026-11-27_figma-workspace-design.md) ====
-     Instrument Sans + IBM Plex Mono (vendor/), warm charcoal / warm white, coral; the left rail replaces
-     the top bar. Screens own their blocks below ("design · <screen>"). */
+     Instrument Sans + IBM Plex Mono (vendor/), warm charcoal / warm white, coral. Screens own their blocks below ("design · <screen>"). */
   @font-face { font-family:"Instrument Sans"; font-style:normal; font-display:swap; font-weight:400 700;
     src:url(/vendor/instrument-sans-latin-wght.woff2) format("woff2-variations"), url(/vendor/instrument-sans-latin-wght.woff2) format("woff2");
     unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
@@ -1178,29 +1136,8 @@
   @font-face { font-family:"IBM Plex Mono"; font-style:normal; font-display:swap; font-weight:600; src:url(/vendor/ibm-plex-mono-latin-600.woff2) format("woff2"); }
   button, input, select, textarea { font-family:inherit; }
   code, kbd, pre { font-family:var(--mono); }
-  #topnav { display:none !important; }
-  #rail { display:none !important; position:fixed; z-index:20; left:0; top:0; bottom:0; width:var(--rail); background:var(--railbg);
-          color:var(--railfg); border-right:1px solid var(--railline); display:flex; flex-direction:column; align-items:center; }
-  #rail button { position:relative; border:0; background:transparent; color:inherit; width:38px; height:38px;
-                 display:grid; place-items:center; border-radius:var(--r-m); cursor:pointer; padding:0; }
-  #rail button:hover, #rail button[aria-current="page"] { background:var(--railhi); color:var(--railon); }
-  #rail button[aria-current="page"]::before { content:""; position:absolute; left:-13px; height:20px; width:3px;
-                 border-radius:var(--r-s); background:var(--coral); }
-  #rail button:focus-visible { outline:2px solid var(--coral); outline-offset:1px; }
-  #rail .rtip { position:absolute; left:48px; padding:6px 9px; background:var(--tipbg); color:var(--white); border-radius:var(--r-s);
-                font-size:var(--fs-label); opacity:0; pointer-events:none; white-space:nowrap; transition:opacity .15s; z-index:30; }
-  #rail button:hover .rtip, #rail button:focus-visible .rtip { opacity:1; }
-  #rail .rbrand { width:30px; height:30px; margin-top:17px; border-radius:var(--r-l); background:var(--coral); color:var(--on-coral);
-                  font-weight:700; font-size:var(--fs-head); }
-  #rail .rbrand:hover { background:var(--coral-hi); color:var(--on-coral); }
-  #rail .rmain { margin-top:42px; display:flex; flex-direction:column; gap:8px; align-items:center; }
-  #rail .rbottom { margin-top:auto; padding-bottom:12px; display:flex; flex-direction:column; gap:7px; align-items:center; }
-  #rail .rme { width:26px; height:26px; border-radius:var(--r-m); background:var(--you); color:var(--white); font-weight:700; font-size:var(--fs-label); }
-  #rail .rme:hover { background:var(--you-hi); color:var(--white); }
-  #rail svg { width:18px; height:18px; }
-  /* the screens of a task the rail switches between (body.scr-<name>); Conversation is the task view */
+  /* the screens of a task (body.scr-<name>); Conversation is the task view */
   .screen-host { display:none; }
-  #statusbar .tnusage { border-right:0; border-left:1px solid var(--border); display:inline-flex; align-items:center; }
   /* avatars and status dots shared by every screen */
   .av { width:30px; height:30px; flex:none; border-radius:var(--r-m); display:inline-grid; place-items:center;
         font:700 var(--fs-label)/1 var(--sans); border:1px solid color-mix(in srgb, var(--fg) 13%, transparent); }
@@ -1236,7 +1173,7 @@
   #btnNewChat::after { content:"›"; content:"›" / ""; margin-left:auto; color:var(--dim); font-weight:400; }
   #btnNewChat:hover { background:var(--panel2); border-color:var(--border-strong); }
 
-  .treelabel b, #homenav .hnav .num:not(:empty) { font-size:var(--fs-label); font-weight:600; letter-spacing:0;
+  .treelabel b { font-size:var(--fs-label); font-weight:600; letter-spacing:0;
                background:var(--panel2); color:var(--dim); border-radius:var(--r-l); padding:0 6px; }
   .treelabel b:empty { display:none; }
   
@@ -1295,12 +1232,11 @@
     position:absolute; left:0; top:0; width:30px; height:30px; display:grid; place-items:center;
     border-radius:var(--r-m); font:700 var(--fs-label)/1 var(--sans); font-style:normal;
     border:1px solid color-mix(in srgb, var(--fg) 13%, transparent); }
-  #timeline .turn > .entry.user::before { content:"Y"; content:"Y" / ""; background:var(--you); color:var(--white); }
+  #timeline .turn > .entry.user::before { content:"Y"; content:"Y" / ""; }
   #timeline .turn > .entry.assistant::before { content:"C"; content:"C" / ""; background:var(--av-claude); color:var(--av-claude-ink); }
   #timeline .turn > .entry > .head { min-height:24px; gap:8px; padding:3px 0 2px; }
   #timeline .turn > .entry .tag { font-weight:650; }
-  #timeline .turn > .entry > .body { font-size:var(--fs-body); line-height:1.62;
-                                     color:color-mix(in srgb, var(--fg) 90%, var(--dim)); }
+  #timeline .turn > .entry > .body { font-size:var(--fs-body); line-height:1.62; }
   #timeline .turn > .entry > .head .copy { border-color:transparent; }
   #timeline .turn > .entry > .head .copy:hover, #timeline .turn > .entry > .head .copy:focus-visible { border-color:var(--border-strong); }
   #timeline .tcard { margin:6px 0 6px 42px; border:1px solid var(--border); border-radius:var(--r-m);
@@ -1403,8 +1339,6 @@
   /* Home: a left nav like the task sidebar, bordered cards */
   body.lay-home #home { grid-template-columns:minmax(0, 1fr) 340px; }
   
-  .hnav { padding:7px 9px; border:1px solid transparent; font-weight:500; }
-  .hnav[aria-current="page"] { background:var(--panel2); border-color:var(--border); box-shadow:none; font-weight:650; }
   
   #homemain > * { max-width:780px; margin-left:auto; margin-right:auto; }
   #homeside { padding:30px 24px 40px 0; gap:14px; }
@@ -1449,7 +1383,6 @@
 
   #statusbar .num, #tnUsageT, #sbKeys { font-family:var(--mono); }
   
-  #statusbar .tnbar { width:48px; height:4px; background:var(--panel2); }
 
   /* menus, dialogs, toasts, palette: raised surfaces, 10 px corners, the composer's shadow */
   .menu { background:var(--panel); border-color:var(--border); border-radius:var(--r-l); padding:5px;
@@ -1475,15 +1408,12 @@
   /* the history dialog's figures keep their pill: the shared .stat (status with a dot) came after them */
   .hstats .stat { display:block; font-size:var(--fs-meta); font-weight:400; color:var(--fg); }
   .hstats .stat::before { content:none; }
-  /* an exported session copies this stylesheet but has no rail */
-  body:not(:has(#rail)) { padding-left:0; }
   /* ==== end design · shell (CSS) ==== */
 
   /* ==== design · conversation (CSS) ==== */
   /* The Conversation screen (the mock's TaskSidebar, Topbar, Message, Coordination, Composer).
      The task sidebar stays on Activity too; inside #cell-main (Workspace, All panes) there is no sidebar. */
   body.lay-task #taskview, body.lay-task.tk-review #taskview { grid-template-columns:274px minmax(0, 1fr); }
-  body.lay-task.tk-review #taskview { grid-template-columns:274px minmax(0, 1fr) min(560px, 40vw); }
   /* the design draws the sidebar on Conversation and Activity only */
   body.lay-task:is(.scr-review, .scr-output, .scr-graph) #taskview { grid-template-columns:minmax(0, 1fr); }
   body.lay-task:is(.scr-review, .scr-output, .scr-graph) #tklist { display:none; }
@@ -1495,7 +1425,6 @@
   /* editor's desk P3: brief and plan | spine and thread | team from 1320 px; below, the team is a drawer;
      below 1060 px the brief and plan are one too. The task list is a drawer behind ☰ at every width here. */
   body.lay-task.scr-conversation #taskview { position:relative; grid-template-columns:232px minmax(0, 1fr); }
-  body.lay-task.scr-conversation.tk-review #taskview { grid-template-columns:232px minmax(0, 1fr) min(560px, 40vw); }
   body.lay-task.scr-conversation #tkside { display:flex; }
   body.lay-task.scr-conversation.tk-team #tkteam { display:flex; position:absolute; top:0; right:0; bottom:0;
     width:min(320px, 92%); z-index:7; box-shadow:0 10px 40px var(--shadow); }
@@ -1505,11 +1434,10 @@
   }
   @media (width < 1320px){ body.lay-task.scr-conversation #tkTeamBtn { display:inline-flex; } }
   @media (width < 1060px){
-    body.lay-task.scr-conversation #taskview, body.lay-task.scr-conversation.tk-review #taskview { grid-template-columns:minmax(0, 1fr); }
+    body.lay-task.scr-conversation #taskview { grid-template-columns:minmax(0, 1fr); }
     body.lay-task.scr-conversation #tkside { display:none; }
     body.lay-task.scr-conversation #tkSideBtn { display:inline-flex; }
   }
-  body.lay-task.scr-conversation.tk-review #tkTeamBtn { display:inline-flex; }
   .tmsec h3 { margin:0 0 4px; font-size:var(--fs-label); font-weight:650; letter-spacing:var(--track-label); color:var(--dim); }
   .tmhint { margin:0 0 10px; color:var(--dim); font-size:var(--fs-label); line-height:1.45; }
   .tmrow { display:grid; grid-template-columns:88px minmax(0, 1fr) auto; align-items:center; gap:6px; margin:0 0 6px; }
@@ -1613,7 +1541,6 @@
   /* the top bar: title and "N participants · M files"; status, Review changes, Pause / Compare / More */
   
   #tkmain > .tkhead { order:-1; }                         /* above "No task open" */
-  #tkempty { margin:auto; padding:40px 24px; line-height:1.6; }
   #tkscroll:has(> #tkconv[hidden]) { display:none; }
   #tkgroups .hempty { margin:0; padding:0 7px 8px; font-size:var(--fs-meta); color:var(--dim); }
   .tkhead { flex:none; height:var(--bar-h); padding:0 var(--pad-x); gap:12px; align-items:center; flex-wrap:nowrap;
@@ -1645,7 +1572,6 @@
   .cvmain { min-width:0; }
   .cvmeta { min-height:21px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .cvmeta b, .tkmsg.cvmsg b { display:inline; font-size:var(--fs-meta); font-weight:650; }
-  .cvmeta b .cvto { color:var(--dim); font-weight:500; }
   .cvmeta time { color:var(--dim); font-size:var(--fs-label); }
   .cvtag { color:var(--dim); font-size:var(--fs-label); padding:1px 6px; border:1px solid var(--border); border-radius:var(--r-s); }
   .cvmeta .stat { margin-left:auto; } .cvmeta .stat + .cvmore { margin-left:0; } .cvmore { margin-left:auto; letter-spacing:.1em; }
@@ -1723,6 +1649,8 @@
                 padding:10px 10px 9px 12px; border:1px solid var(--border-strong);
                 border-radius:var(--r-l); background:var(--panel); box-shadow:0 10px 32px color-mix(in srgb, var(--shadow) 45%, transparent); }
   #tkcomposer:focus-within { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent), 0 10px 32px color-mix(in srgb, var(--shadow) 45%, transparent); }
+  #tkcomposer.dropping { border-color:var(--accent); border-style:dashed; background:color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+  #tkcomposer.dropping::after { content:"Drop to attach"; grid-column:1 / -1; text-align:center; color:var(--accent); font-size:var(--fs-label); }
   #tktext { display:block; width:100%; min-height:42px; padding:2px; font-size:var(--fs-body); }
   #tktext::placeholder { color:var(--dim); }
   .cvchips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; }
@@ -1754,11 +1682,10 @@
   #cell-main .cvdock { padding:4px 14px 8px; }
   /* narrow: the sidebar is a drawer behind ☰ (#tkListToggle); messages lose their avatar column */
   @media (1100px <= width < 1200px){
-    body.lay-task #taskview, body.lay-task.tk-review #taskview { grid-template-columns:238px minmax(0, 1fr); }
-    body.lay-task.tk-review #taskview { grid-template-columns:238px minmax(0, 1fr) min(560px, 40vw); }
+    body.lay-task #taskview { grid-template-columns:238px minmax(0, 1fr); }
   }
   @media (width < 1100px){
-    body.lay-task #taskview, body.lay-task.tk-review #taskview { grid-template-columns:minmax(0, 1fr); }
+    body.lay-task #taskview { grid-template-columns:minmax(0, 1fr); }
     #tklist { width:274px; display:flex; }
     #tklist:not(.open) { display:none; }
     .tkhead { padding:0 16px; }
@@ -1792,6 +1719,18 @@
   .cvstep code { font-size:var(--fs-label); padding:1px 4px; background:var(--panel2); border-radius:var(--r-s); }
   .cvstep em { color:var(--err); font-style:normal; }
   .cvstep.live svg { animation:rdotpulse 1.2s ease-in-out infinite; }
+  .cvstep.has { display:block; }
+  .cvstep.has > details > summary { display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer; list-style:none; }
+  .cvstep.has > details > summary::-webkit-details-marker { display:none; }
+  .cvstep.has > details > summary > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cvstep.has > details > summary:hover b { text-decoration:underline; }
+  .cvstep.has > details[open] > summary b::after { content:" ▾"; color:var(--dim); }
+  .cvstep.has pre, .cvstep.has .diff { margin:4px 0 8px 20px; max-height:280px; overflow:auto; font:var(--fs-label)/1.5 var(--mono); white-space:pre; }
+  .cvstep.has pre { padding:6px 8px; background:var(--panel2); border-radius:var(--r-s); color:var(--fg); }
+  .cvstep .cvfiles { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0 0 20px; }
+  .cvlink { display:inline-flex; align-items:center; gap:4px; padding:1px 6px; border:1px solid var(--border); border-radius:var(--r-s);
+            background:var(--panel); color:var(--accent); font:var(--fs-label) var(--mono); cursor:pointer; }
+  .cvlink:hover { border-color:var(--accent); }
   #tkconv .run details.cvused { margin-top:6px; }
   #tkconv .run details.cvused > summary { color:var(--dim); font-size:var(--fs-meta); cursor:pointer; padding:2px 0; }
   #tkconv .run details.cvused > summary:hover { color:var(--fg); }
@@ -1940,8 +1879,8 @@
   .inline-comment { margin:8px 18px 14px 100px; padding:12px 14px; max-width:620px; white-space:normal;
                     font:var(--fs-meta)/1.5 var(--sans); background:var(--panel); border:1px solid var(--border-strong); border-radius:var(--r-l); }
   .inline-comment.done { border-color:var(--border); }
-  .comment-author { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  .comment-author b { font-size:var(--fs-meta); font-weight:650; }
+  .comment-author { flex-wrap:wrap; }
+  .comment-author b { font-weight:650; }
   .comment-author > span { color:var(--dim); font-size:var(--fs-label); }
   .comment-author code, .comment-resolved code { font-size:var(--fs-label); }
   .gdq { color:var(--tool) !important; font-weight:600; }
@@ -1972,7 +1911,7 @@
   /* Output review screen: the review fills the Tasks view; the task list is a drawer (☰) */
   body.lay-task.scr-output #taskview { grid-template-columns:minmax(0, 1fr); }
   body.lay-task.scr-output #tkmain { display:none; }
-  body.lay-task.scr-output #tklist { position:fixed; inset:var(--top-h) auto 24px var(--rail); width:260px; z-index:8; box-shadow:0 10px 40px var(--shadow); }
+  body.lay-task.scr-output #tklist { position:fixed; inset:var(--top-h) auto 24px 0; width:260px; z-index:8; box-shadow:0 10px 40px var(--shadow); }
   body.lay-task.scr-output #tklist:not(.open) { display:none; }
   body.lay-task.scr-output #scr-output { display:flex; flex-direction:column; min-width:0; min-height:0; height:calc(100vh - 24px - var(--top-h)); }
   #scr-output { position:relative; background:var(--bg); }
@@ -2259,7 +2198,7 @@
   #scr-activity .tool-check.bad { background:color-mix(in srgb, var(--err) 16%, transparent); color:var(--err); }
   #scr-activity .tool-check.run { background:color-mix(in srgb, var(--tool) 16%, transparent); color:var(--tool); }
   #scr-activity .tool-check svg { width:11px; height:11px; stroke-width:2.4; }
-  /* the console stays dark in every theme, as drawn (the rail's always-dark tokens) */
+  /* the console stays dark in every theme, as drawn (the --rail* always-dark tokens) */
   #scr-activity .test-console { background:var(--railbg); color:var(--railfg); border:1px solid var(--railline); border-radius:var(--r-m);
        padding:11px 14px; font:var(--fs-label)/1.8 var(--mono); margin-bottom:8px; overflow-wrap:anywhere; }
   #scr-activity .test-console .tc-ok { color:var(--av-codex); }
@@ -2473,7 +2412,7 @@
   .gx-ask:focus-within { border-color:var(--focus); }
   .gx-askfoot { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--dim); font-size:var(--fs-label); }
   /* Expand: the graph fills the window */
-  #scr-graph.gx-exp .gx-main { position:fixed; z-index:30; inset:0 0 0 var(--rail); transform:none; visibility:visible; width:auto; top:0; }
+  #scr-graph.gx-exp .gx-main { position:fixed; z-index:30; inset:0; transform:none; visibility:visible; width:auto; top:0; }
   @media (width <= 760px){ #scr-graph.gx-exp .gx-main { left:0; } }
   @media (width <= 1180px){
     #scr-graph { --gx-insp:225px; }
@@ -2505,7 +2444,7 @@
   /* ---------- desk · shell (2026-11-27) ----------
      The editor's desk: five areas in a top bar (Desk = Home, Tasks = the task screens as tabs, History =
      the sessions browser, Ledger, Setup), a "waiting" count, the 5-hour meter, search and light/dark.
-     The rail is gone (kept in the DOM, hidden, until P8 removes it); the terminal lives in a console
+     The terminal lives in a console
      drawer over the status bar, opened from any area (⌃`). */
   #areabar { height:var(--top-h); display:flex; align-items:center; gap:18px; padding:0 14px 0 16px; background:var(--panel);
              border-bottom:1px solid var(--border); position:relative; z-index:21; min-width:0; }
@@ -2545,13 +2484,17 @@
              background:var(--termbg); border-top:1px solid var(--border-strong); box-shadow:0 -12px 32px var(--shadow); }
   #console #cell-term { flex:1; height:auto; min-height:0; }
   #console .maxbtn { display:none; }
-  #colL #hsplitL { display:none; }
   #statusbar .sbcon { font-weight:600; color:var(--fg); }
   #statusbar .sbcon[aria-expanded="true"] { background:var(--panel2); box-shadow:inset 0 2px 0 var(--accent); }
   #sbConN:empty { display:none; }
   #sbConN { color:var(--dim); font-weight:500; }
   @media (width < 1000px){ #areatabs button, #tasktabs button { padding:0 6px; } #areabar { gap:10px; } #abSearch { font-size:0; gap:0; } #abSearch kbd { font-size:var(--fs-label); } }
-  @media (width < 760px){ #tasktabs { display:none !important; } #areabar .tnusage #tnUsageT { display:none; } }
+  @media (width < 880px){
+    #areatabs, #tasktabs { overflow-x:auto; scrollbar-width:none; }
+    #areatabs { flex-shrink:0; }
+    #areabar .tnusage #tnUsageT { display:none; }
+  }
+  @media (width < 760px){ #tasktabs { display:none !important; } #areatabs { flex-shrink:1; } }
 
   /* ---------- desk · Desk (P2) ----------
      Home becomes the Desk: one docket of every decision waiting on you first, then Continue, Tasks,
@@ -2845,6 +2788,9 @@
   .ld-tick { position:absolute; top:-4px; width:3px; height:16px; margin-left:-1px; background:var(--wait); border-radius:1px; }
   .ld-src { color:var(--dim); font-size:var(--fs-meta); }
   .ld-src a { color:var(--accent); cursor:pointer; text-decoration:underline; }
+  .ld-plans { white-space:nowrap; }
+  .ld-plans .btn-quiet { padding:0 6px; min-height:0; font-size:var(--fs-meta); }
+  .ld-plans .btn-quiet[aria-pressed=true] { color:var(--fg); font-weight:600; text-decoration:underline; }
   .ld-err { color:var(--err); }
   .ld-big { display:flex; gap:40px; flex-wrap:wrap; margin:8px 0 14px; }
   .ld-big b { display:block; font-size:var(--fs-big); font-weight:650; line-height:1.15; }
@@ -2991,6 +2937,8 @@
   #tkcomposer > .tktoline, #tkcomposer > #tkattach { grid-column:1 / -1; }
   .tktoline { display:flex; align-items:center; gap:6px; min-width:0; margin:0 0 6px; }
   .tktoline:has(> #tkto[hidden]) { display:none; }
+  #tkin { display:flex; align-items:center; gap:4px; min-width:0; font-size:var(--fs-meta); color:var(--dim); }
+  #tkin select { min-width:0; max-width:min(220px, 40vw); min-height:28px; border-radius:var(--r-m); }
   @container (max-width: 560px){          /* a phone: the title on its own line, the actions under it */
     .tkhead { height:auto; min-height:var(--bar-h); flex-wrap:wrap; padding:8px 14px; row-gap:4px; }
     .tkhead .grow { flex:1 1 calc(100% - 48px); }
@@ -3010,7 +2958,7 @@
     <button data-area="desk" title="g then d">Desk</button><button data-area="tasks" title="g then t">Tasks</button><button data-area="history" title="g then h">History</button><button data-area="ledger" title="g then l">Ledger</button><button data-area="setup" title="g then s">Setup</button>
   </nav>
   <nav id="tasktabs" aria-label="Task">
-    <button data-screen="conversation" title="⌥1">Conversation</button><button data-screen="review" title="⌥2">Changes</button><button data-screen="activity" title="⌥3">Runs</button><button data-screen="files" title="⌥4" hidden>Files</button><button data-screen="graph" title="⌥5">Map</button>
+    <button data-screen="conversation" title="⌥1">Conversation</button><button data-screen="review" title="⌥2">Changes</button><button data-screen="activity" title="⌥3">Runs</button><button data-screen="files" title="⌥4">Files</button><button data-screen="graph" title="⌥5">Map</button>
   </nav>
   <div id="abTools">
     <button class="abwait" id="abWait" hidden title="decisions waiting on you · open the Desk"><i aria-hidden="true"></i><span id="abWaitT"></span></button>
@@ -3019,39 +2967,22 @@
     <button class="abbtn abtheme" id="abTheme" title="light or dark (⌘⇧L)" aria-label="Switch between light and dark"></button>
   </div>
 </header>
-<nav id="rail" aria-label="Ember">
-  <button class="rbrand" id="tnHome" title="Home" aria-label="Home">E<span class="rtip">Home</span></button>
-  <div class="rmain" role="group" aria-label="Task screens">
-    <button data-screen="conversation" aria-label="Conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15a3 3 0 0 1-3 3H9l-5 3V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z"/></svg><span class="rtip">Conversation</span></button>
-    <button data-screen="review" aria-label="Code review"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/></svg><span class="rtip">Code review</span></button>
-    <button data-screen="output" aria-label="Output review"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M8 9h13"/></svg><span class="rtip">Output review</span></button>
-    <button data-screen="activity" aria-label="Agent activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h3l2-7 4 14 2-7h5"/></svg><span class="rtip">Agent activity</span></button>
-    <button data-screen="graph" aria-label="Project graph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="9" cy="18" r="2.2"/><path d="M8 7l8 0M7 8l1.6 8M16.5 8.6 10.6 16.4"/></svg><span class="rtip">Project graph</span></button>
-  </div>
-  <div class="rbottom">
-    <button id="tnSearch" aria-label="Search chats, files and commands"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="rtip">Search <kbd id="tnSearchK"></kbd></span></button>
-    <button id="btnLayout" aria-haspopup="menu" aria-label="Layout: Home, Tasks, Workspace or All panes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span class="rtip">Layout</span></button>
-    <button class="rme" id="btnMe" aria-haspopup="menu" aria-label="You: theme, add-ons, alerts, account, help, quit">E<span class="rtip">Settings</span></button>
-  </div>
-</nav>
-<header id="topnav" hidden>
-  <nav id="crumb" aria-label="Where you are"></nav>
-</header>
 <div id="app">
   <div id="sidebar">
     <div id="topbar">
       <button class="btn" id="btnNewChat" aria-haspopup="menu" title="start Claude in a folder">+ New chat</button>
       <div class="searchwrap">
         <input id="search" placeholder="Filter projects and chats" autocomplete="off"
-               aria-label="Filter projects; Enter searches every transcript" aria-describedby="searchHint">
+               aria-label="Filter projects and chats; Enter searches Claude transcripts" aria-describedby="searchHint">
         <kbd id="searchK" title="command palette"></kbd>
       </div>
-      <div class="hist-hint" id="searchHint"><kbd>↵</kbd> searches every transcript, subagents included, this project first</div>
+      <div class="hist-hint" id="searchHint"><kbd>↵</kbd> searches Claude transcripts, subagents included</div>
       <button class="btn-quiet hist-acct" id="histAccount" hidden aria-haspopup="menu" title="which Claude account (profile) Ember shows"></button>
       <div id="needs" hidden role="region" aria-label="Sessions that need you"></div>
       <div class="label treelabel">Projects <b id="treeN" class="num"></b></div>
     </div>
     <div id="tree" role="tree" aria-label="Projects and sessions"><div class="placeholder">loading projects…</div></div>
+    <div id="historySources" aria-label="Local chat history"></div>
     <div id="sidefoot" role="group" aria-label="Panes and settings">
       <button class="util" data-util="term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 4 4-4 4M12 17h7"/></svg>Terminal<kbd></kbd></button>
       <button class="util" data-util="plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Plan</button>
@@ -3083,14 +3014,13 @@
       <div id="main" tabindex="-1" aria-label="Session timeline"><div class="ember-welcome">
         <span class="ember-mark" aria-hidden="true"></span>
         <h2>Your work, in view.</h2>
-        <p>Follow your Claude Code sessions, inspect each step,<br>and pick up where you left off.</p>
+        <p>Pick a project to open a conversation and pick up where you left off.</p>
         <p class="welcome-start">Choose a project and session in the sidebar.</p>
         <p class="welcome-hint">Session transcripts are read-only. Your dashboard runs locally.</p>
         <div class="wsetup" id="wsetup"></div>
       </div></div>
     </div>
 
-    <div id="hsplitL" class="split hsplit" title="drag to resize rows" aria-label="Resize terminal pane" aria-controls="cell-term"></div>
 
    </div>
    <div id="vsplit" class="split" title="drag to resize columns" aria-label="Resize right column" aria-controls="colR"></div>
@@ -3167,23 +3097,13 @@
 </div>
 
 <div id="home" aria-label="Home">
-  <nav id="homenav" aria-label="Home">
-    <button class="hnav" data-h="home" aria-current="page">Home</button>
-    <button class="hnav" data-h="chats">Chats</button>
-    <button class="hnav" data-h="plans">Plans</button>
-    <button class="hnav" data-h="outputs">Outputs</button>
-    <button class="hnav" data-h="usage">Usage</button>
-    <span class="hnavgap"></span>
-    <button class="hnav" data-h="setup">Setup <span id="hsetupN" class="num"></span></button>
-    <button class="hnav" data-h="settings" aria-haspopup="menu">Settings</button>
-  </nav>
   <div id="homemain" tabindex="-1"></div>
   <aside id="homeside" aria-label="Setup, usage and outputs"></aside>
 </div>
 
 <div id="taskview" aria-label="Task">
   <nav id="tklist" aria-label="Tasks">
-    <div class="tksbhead"><span>Workspace</span><button class="cvib" id="tkNew" aria-label="New task" title="New task">+</button><button class="cvib" id="tkWsMore" aria-haspopup="menu" aria-label="Workspace actions" title="New task, hand over, archive">⋯</button></div>
+    <div class="tksbhead"><span>Workspace</span><button class="cvib" id="tkNew" aria-label="New chat" title="New chat: pick a project, type, send">+</button><button class="cvib" id="tkWsMore" aria-haspopup="menu" aria-label="Workspace actions" title="New task, hand over, archive">⋯</button></div>
     <button class="tkproj" id="tkProj" aria-haspopup="menu" title="the task's folder · tasks by project"><span class="tkpmark" aria-hidden="true"></span><span class="tkpname"><b></b><small></small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
     <div id="tkgroups"></div>
     <div class="tksec tkagsec"><span>Agents</span><button class="cvib" id="tkAgentAdd" aria-haspopup="dialog" aria-label="Who answers: add or change agents" title="who answers: agents, models, a council or a review loop">+</button></div>
@@ -3204,8 +3124,6 @@
     <section class="tksd" id="tkchanged" aria-labelledby="tkchangedH"></section>
   </aside>
   <section id="tkmain" aria-labelledby="tktitle">
-    <div id="tkempty" hidden><p>No task open. A task is a brief, the folder it happens in and the agent sessions
-      that work on it.</p><button class="btn-primary" data-tk="new">+ New task</button></div>
     <header class="tkhead">
       <button class="btn-quiet" id="tkListToggle" aria-controls="tklist" aria-expanded="false" aria-label="Show tasks">☰</button>
       <div class="grow"><h1 id="tktitle" tabindex="-1"></h1><div id="tkmeta" class="hmeta"></div></div>
@@ -3220,7 +3138,7 @@
     <div id="tkscroll"><div id="tkconv" tabindex="-1" aria-label="Conversation" aria-live="polite"></div>
     <div id="tksum"></div></div></div>
     <div class="cvdock">
-    <form id="tkcomposer"><div class="tktoline"><button type="button" id="tkto" class="tkto" hidden aria-haspopup="dialog"
+    <form id="tkcomposer"><div class="tktoline"><label id="tkin" hidden>In <select id="tkfolder" aria-label="Project this chat works in"></select></label><button type="button" id="tkto" class="tkto" hidden aria-haspopup="dialog"
       title="who answers: agents, models, read-only or editing, a council or a review loop (or type @claude, @codex, @opencode, @local, @council)">To: …</button></div><div id="tkattach" class="cvchips" hidden></div>
       <div id="tkmention" role="listbox" aria-label="Who answers this message" hidden></div>
       <textarea id="tktext" rows="2" placeholder="Message the lead… (@ picks who answers)"
@@ -3409,7 +3327,7 @@
       </div>
       <div id="termbody">
         <div id="termempty" class="vizempty" style="padding:20px">
-          <span class="xfull">No terminal yet — <b>+ claude</b> or <b>+ shell</b> above, <b>+ chat</b> on a project,
+          <span class="xfull">No terminal yet — <b>+ claude</b> or <b>+ shell</b> above,
           or “resume in CLI” on a session.</span>
           <span class="xsimple">This is where you talk to Claude. Click <b>+ New chat with Claude</b>
           above and pick the folder it should work in, then type your message and press Enter.
@@ -3594,6 +3512,7 @@
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
+const YOU_INITIAL = "E";      // your avatar's letter in conversations and reviews
 // scrollIntoView's smooth motion, unless the person asked for less (the CSS guard can't reach JS)
 const smoothOrNot = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 /* layout: "home" (start page), "workspace" (conversation + one inspector) or
@@ -3608,6 +3527,15 @@ const TK_PANE_LAYOUTS = ["workspace", "panes"];
 const savedLayout = () => { try{ const l = localStorage.getItem("ember-layout");
   return l === "panes" ? "panes" : "workspace"; }catch(e){ return "workspace"; } };
 const state = { projects: [], openProject: null, sessions: {}, active: null, layout: savedLayout() };
+const HISTORY_PROJECT_PREFIX = "history-project:";
+const HIST = {
+  active: null,
+  sources: [
+    {id: "codex", name: "Codex"},
+    {id: "codex-archive", name: "archived Codex chats"},
+    {id: "opencode", name: "OpenCode"}
+  ]
+};
 // the Workspace inspector: which tab, and the pane cell each tab shows
 const INSP_CELL = {plan: "cell-plan", usage: "cell-usage", output: "cell-viz", files: "cell-viz", config: "cell-plan"};
 let INSP = (() => { try{ const t = localStorage.getItem("ember-insp"); return t in INSP_CELL ? t : "plan"; }catch(e){ return "plan"; } })();
@@ -3884,7 +3812,7 @@ const byFk = (box, k) => k ? [...box.querySelectorAll("[data-fk]")].find(x => x.
 // tabs: arrows move, Home/End jump; data-auto tablists follow focus
 document.addEventListener("keydown", e => {
   const t = e.target;
-  if(!t.matches || !t.matches('[role="tab"]')) return;
+  if(e.defaultPrevented || !t.matches || !t.matches('[role="tab"]')) return;     // a tablist with its own keys (wrapping) handled it
   const list = t.closest('[role="tablist"]');
   if(!list) return;
   if(e.key === "Delete" && list.id === "ttablist"){ e.preventDefault(); closeTermAsk(t.dataset.id); return; }
@@ -4036,12 +3964,14 @@ function showState(el, kind, title, action){
 async function loadProjects(){
   state.projects = await api("/api/projects");
   renderTree();
+  if(state.layout === "task" && TK.draft && !TK.inPane){ tkDraftFolders(); renderTaskHead(); }
 }
 /* Folder name of a project, for terminal tab labels — "EDGAR", not a slug or
    a session uuid. Null when the project is unknown or has no recorded cwd. */
 function projName(slug){
   const p = (state.projects || []).find(x => x.slug === slug);
-  const path = p && p.path ? p.path.replace(/\/+$/, "") : "";
+  const local = slug && slug.startsWith(HISTORY_PROJECT_PREFIX) ? slug.slice(HISTORY_PROJECT_PREFIX.length) : "";
+  const path = (p && p.path || local).replace(/\/+$/, "");
   return baseName(path) || null;
 }
 const projPath = slug => ((state.projects || []).find(x => x.slug === slug) || {}).path || null;
@@ -4164,13 +4094,20 @@ function renderTree(){
   tree.innerHTML = "";
   let shown = 0;
   const nowBy = nowMap(state.projects, EV.now);
-  for(const p of state.projects){
+  // + chat names what that chat uses: a Claude Code chat takes the model only, not the terminal's options
+  const how = chatAgent() !== "claude" ? chatAgentLabel()
+    : "Claude Code" + (chatOpts().model ? " · " + chatOptsLabel({model: chatOpts().model}) : "");
+  const history = state.layout === "workspace" ? historyTree() : null;
+  for(const p of history ? history.projects : state.projects){
     const vis = treeFilter(p);
-    if(!vis.show) continue;
+    const chats = history ? history.rows.get(normPath(p.path)) || [] : [];
+    const matches = state.filter ? chats.filter(r =>
+      `${r.title} ${r.label}`.toLowerCase().includes(state.filter)) : chats;
+    if(!vis.show && !matches.length) continue;
     shown++;
     const div = document.createElement("div");
     div.className = "proj" + (state.openProject===p.slug ? " open":"");
-    const pk = "p:" + p.slug, expanded = state.openProject===p.slug || !!vis.expand;
+    const pk = "p:" + p.slug, expanded = state.openProject===p.slug || !!vis.expand || (!!state.filter && !!matches.length);
     div.dataset.fk = pk; div.dataset.slug = p.slug;
     div.setAttribute("role", "treeitem"); div.tabIndex = -1;
     div.setAttribute("aria-level", "1");
@@ -4180,10 +4117,10 @@ function renderTree(){
     div.innerHTML = `<div class="projrow">${live ? '<i class="livedot" title="a conversation here was active in the last 10 minutes"></i>' : ""}<div class="grow">
         <div class="name" title="${esc(p.path)}">${esc(shortPath)}</div>
         <div class="sub">${p.sessions} chat${p.sessions===1?"":"s"}${nowBy[p.slug] ? ` · running ${esc(nowBy[p.slug])}` : ` · ${fmtDate(p.mtime)}`}</div>
-      </div>${isNew(p) ? '<span class="dotnew" title="new activity since you last opened this project"></span>' : ''}<span class="cli" title="new chat in ${esc(p.path)} (${esc(chatAgentLabel())})">+ chat</span></div>`;
-    div.onclick = () => toggleProject(p.slug);
+      </div>${isNew(p) ? '<span class="dotnew" title="new activity since you last opened this project"></span>' : ''}<span class="cli" title="new chat in ${esc(p.path)} (${esc(how)})">+ chat</span></div>`;
+    div.onclick = () => toggleProject(p.slug, p.local ? p : null);
     div.querySelector(".cli").onclick = e => { e.stopPropagation();
-      projChatMenu(e.currentTarget, {project: p.slug, cwd: p.path, name: shortPath}); };
+      projChatMenu(e.currentTarget, {project: p.local ? undefined : p.slug, cwd: p.path, name: shortPath}); };
     tree.appendChild(div);
     if(expanded){
       const child = (el, key) => {
@@ -4198,8 +4135,15 @@ function renderTree(){
         m.onclick = e => { e.stopPropagation(); showMemory(p.slug); };
         child(m, "m:" + p.slug);
       }
-      for(const t of agentChatsFor(p)) child(agentChatRow(t), "a:" + t.id);
+      if(!history) for(const t of agentChatsFor(p)) child(agentChatRow(t), "a:" + t.id);
+      const items = matches.map(r => ({row: r, time: r.updated}));
       for(const s of vis.sessions){
+        if(history && history.claude.has(s.id)) continue;
+        items.push({session: s, time: s.mtime});
+      }
+      if(history) items.sort((a, b) => b.time - a.time);
+      for(const {row, session: s} of items){
+        if(row){ child(historyRow(row), row.key); continue; }
         const el = document.createElement("div");
         const on = state.active===p.slug+"/"+s.id;
         el.className = "sess" + (on ? " active":"");
@@ -4213,7 +4157,7 @@ function renderTree(){
     }
   }
   // Codex / OpenCode chats in a folder that is not a Claude project (home, a Codex-only folder)
-  const elsewhere = state.filter ? [] : agentChatsFor(null);
+  const elsewhere = history || state.filter ? [] : agentChatsFor(null);
   if(elsewhere.length){
     const h = document.createElement("div");
     h.className = "label treelabel"; h.style.padding = "12px 12px 2px"; h.textContent = "Other agent chats";
@@ -4227,8 +4171,7 @@ function renderTree(){
   }
   if(!shown && state.filter)
     tree.innerHTML = `<div class="vizempty" style="padding:14px 12px">No project or
-      opened session matches “${esc(state.filter)}”. Press Enter to search inside
-      every transcript.</div>`;
+      opened session matches “${esc(state.filter)}”. Press Enter to search Claude transcripts.</div>`;
   $("#treeN").textContent = shown || "";
   const cur = byFk(tree, fk) || tree.querySelector(".sess.active")
            || tree.querySelector(".proj.open") || tree.querySelector('[role="treeitem"]');
@@ -4269,12 +4212,12 @@ function markSeen(slug){
   if(p) localStorage.setItem(seenKey(slug), String(p.mtime));
 }
 
-async function toggleProject(slug){
+async function toggleProject(slug, local){
   markSeen(slug);
   if(state.openProject===slug){ state.openProject=null; renderTree(); return; }
   state.openProject = slug;
   // file explorer follows the selected project
-  const p = state.projects.find(x => x.slug === slug);
+  const p = local || state.projects.find(x => x.slug === slug);
   if(p && isAbsPath(p.path)){
     fsPath = p.path;
     setPlanProject(p.path);
@@ -4299,7 +4242,9 @@ async function toggleProject(slug){
       ? {cwd: p.path, name: baseName(p.path) || "project"} : null;
     refreshViz();
   }
-  renderTree(); updateHash();
+  renderTree();
+  if(local) return;
+  updateHash();
   try{ state.sessions[slug] = await api("/api/sessions?project="+encodeURIComponent(slug)); }
   catch(e){ toast("Could not list the sessions: " + e.message, {kind: "err"}); }
   renderTree();
@@ -4308,7 +4253,7 @@ async function toggleProject(slug){
 /* ---------- deep links: #p=<slug>&s=<session> ---------- */
 function updateHash(){
   const parts = [];
-  if(state.openProject) parts.push("p=" + encodeURIComponent(state.openProject));
+  if(state.projects.some(p => p.slug === state.openProject)) parts.push("p=" + encodeURIComponent(state.openProject));
   if(state.active) parts.push("s=" + encodeURIComponent(state.active.split("/")[1]));
   history.replaceState(null, "", location.pathname + (parts.length ? "#" + parts.join("&") : ""));
 }
@@ -4332,6 +4277,7 @@ async function openSession(slug, id, findText, jump){
   tkLeavePane();
   if($("#workspace").classList.contains("drawer")) setRight(false);   // show it, uncovered
   const my = ++openSeq;
+  HIST.active = null;
   state.active = slug+"/"+id; renderTree(); updateHash();
   showState($("#main"), "loading", "Parsing session…");
   try{
@@ -4345,6 +4291,7 @@ async function openSession(slug, id, findText, jump){
 }
 async function openSubagent(slug, session, agent, findText){
   leaveHome(); tkLeavePane();
+  HIST.active = null;
   const my = ++openSeq;
   showState($("#main"), "loading", "Parsing subagent…");
   try{
@@ -5666,6 +5613,7 @@ function memLint(parsed){
 
 async function showMemory(slug){
   leaveHome(); tkLeavePane();
+  HIST.active = null;
   state.active = null; renderTree();
   const my = ++openSeq;
   showState($("#main"), "loading", "Loading memory…");
@@ -5755,6 +5703,8 @@ $("#search").addEventListener("keydown", ev=>{
 let lastSearch = null;
 async function runSearch(q, project){
   leaveHome(); tkLeavePane();
+  HIST.active = null;
+  if(!state.projects.some(p => p.slug === project)) project = null;
   lastSearch = {q, project: project || null};
   state.active = null; renderTree();
   const my = ++openSeq;
@@ -6357,7 +6307,6 @@ async function closeTerm(id){
 // ARIA tabs with manual activation: arrows move, Enter/Space switches,
 // Delete closes (asking first while the process is alive)
 function renderTabs(){
-  $("#colL").classList.toggle("termnone", !TM.terms.size);
   const box = $("#ttablist");
   const fk = focusedFk(box);
   box.innerHTML = "";
@@ -6538,6 +6487,7 @@ async function termInsert(text, cwd){
 /* ---------- RStudio-style maximize per pane ---------- */
 let maxedCell = null;
 function toggleMax(id){
+  if(id && id !== maxedCell && !$("#workspace").contains(document.getElementById(id))) return;   // the console's terminal
   maxedCell = (maxedCell === id) ? null : id;
   const ws = $("#workspace");
   ws.classList.toggle("maxed", !!maxedCell);
@@ -6575,7 +6525,7 @@ function makeSplitter(el, compute, apply, onDone){
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const wsEl = $("#workspace");
-const SZ = { col2: null, rowL: null, rowR: null, rowP: null, sidebar: null, headH: null };
+const SZ = { col2: null, rowR: null, rowP: null, sidebar: null, headH: null };
 
 // clamp against the CURRENT viewport, so panes always end at the screen edge
 // (a size saved on a bigger window can never push content off-screen)
@@ -6584,8 +6534,6 @@ function applySizes(){
   if(SZ.sidebar) $("#sidebar").style.width = clamp(SZ.sidebar, 170, 520) + "px";
   if(SZ.col2) wsEl.style.setProperty("--col2",
       clamp(SZ.col2, 200, Math.max(220, w.width - 320)) + "px");
-  if(SZ.rowL) wsEl.style.setProperty("--rowL",
-      clamp(SZ.rowL, 120, Math.max(140, w.height - 160)) + "px");
   if(SZ.rowR) wsEl.style.setProperty("--rowR",
       clamp(SZ.rowR, 120, Math.max(140, w.height - 160)) + "px");
   if(SZ.rowP) wsEl.style.setProperty("--rowP",
@@ -6646,9 +6594,6 @@ const SPLITS = [
    {vertical: true, grow: "ArrowLeft", shrink: "ArrowRight", min: 200,
     max: () => Math.max(220, wsEl.getBoundingClientRect().width - 320),
     get: () => boxOf("#colR").width, set: v => { SZ.col2 = v; applySizes(); }}],
-  ["#hsplitL", ev => boxOf("#colL").bottom - ev.clientY,
-   {grow: "ArrowUp", shrink: "ArrowDown", min: 120, max: () => Math.max(140, wsH() - 160),
-    get: () => boxOf("#cell-term").height, set: v => { SZ.rowL = v; applySizes(); }}],
   ["#hsplitR", ev => boxOf("#hsplitR2").top - ev.clientY,       // usage | plan → plan
    {grow: "ArrowUp", shrink: "ArrowDown", min: 70, max: () => Math.max(90, wsH() - 240),
     get: () => boxOf("#cell-plan").height, set: v => { SZ.rowP = v; applySizes(); }}],
@@ -6819,11 +6764,13 @@ async function loadSources(){
   if(b2) b2.innerHTML = sourcesHtml(USRC);
 }
 let lastCodexUsage = null;     // GET /api/codex/usage: {found, plan, windows: [{used, mins, resets_at}]}
+let lastSubs = [];             // GET /api/subscriptions: the others (z.ai…), [{id, name, plan, plans, source, windows, reason}]
 async function refreshUsage(){
   try{
-    const [u, cx] = await Promise.all([api("/api/usage"),
-      api("/api/codex/usage").catch(() => lastCodexUsage)]);      // Codex missing or offline: keep what we had
-    lastUsage = u; lastCodexUsage = cx;
+    const [u, cx, sb] = await Promise.all([api("/api/usage"),
+      api("/api/codex/usage").catch(() => lastCodexUsage),       // Codex missing or offline: keep what we had
+      api("/api/subscriptions").then(r => r.subscriptions || []).catch(() => lastSubs)]);
+    lastUsage = u; lastCodexUsage = cx; lastSubs = sb;
     renderLedger();             // Ledger first: it does not depend on the Usage pane below
     const body = $("#usagebody");
     const b = u.block;
@@ -8222,14 +8169,14 @@ function cpActions(){
     const c = CP.prev && CP.prev.closest && CP.prev.closest(".cell");
     toggleMax(maxedCell || (c ? c.id : "cell-main"));
   }, K("⌘⇧M"));
-  add("Show Plan", () => { setRight(true); planTab("plan"); focusPane("cell-plan"); });
-  add("Show Config", () => { setRight(true); planTab("config"); focusPane("cell-plan"); });
+  add("Show Plan", UTIL.plan);
+  add("Show Config", UTIL.config);
   add("Show Viz", () => { setRight(true); vizTab("viz"); focusPane("cell-viz"); });
-  add("Show Files", () => { setRight(true); vizTab("files"); focusPane("cell-viz"); });
+  add("Show Files", UTIL.files);
   add($("#workspace").classList.contains("noright") ? "Show the inspector" : "Hide the inspector",
       () => setRight($("#workspace").classList.contains("noright")), K("⌃0"));
-  add($("#colL").classList.contains("termhidden") ? "Show the terminal" : "Hide the terminal",
-      () => showTerm($("#colL").classList.contains("termhidden")));
+  const conOpen = !$("#console").hidden;
+  add(conOpen ? "Hide the terminal" : "Show the terminal", () => openConsole(!conOpen));
   if(state.layout !== "home") add("Go to Home", () => setLayout("home"));
   for(const [l, name] of [["workspace", "Workspace"], ["panes", "All panes"]])
     if(state.layout !== l) add(`Layout: ${name}`, () => setLayout(l));
@@ -8456,17 +8403,8 @@ function renderStatus(){
   $("#sbTerm").textContent = t ? `${t.label}${TM.terms.size > 1 ? ` (${TM.terms.size} tabs)` : ""}` : "no terminal";
   renderTopnav();
 }
-/* top bar: where you are and the 5-hour meter */
+/* the 5-hour meter in the area bar */
 function renderTopnav(){
-  const [slug, id] = (state.active || "").split("/");
-  const meta = id && ((state.sessions[slug] || []).find(x => x.id === id) || {});
-  const title = VIEW && VIEW.ctx.id === id ? cleanTitle(VIEW.s.title) : meta ? cleanTitle(meta.title) : "";
-  const pj = state.openProject || slug;
-  const tk = tkShown() && TK.cur;
-  $("#crumb").innerHTML = state.layout === "home" ? "<b>Home</b>"
-    : state.layout === "task" || tk ? (tk ? `<span>${esc(baseName(tk.cwd))}</span> / <b>${esc(tk.title)}</b>` : "<b>Tasks</b>")
-    : pj ? `<a data-c="proj" title="show it in the sidebar">${esc(projName(pj) || pj)}</a>${title ? ` / <b title="${esc(title)}">${esc(title)}</b>` : ""}`
-    : "<span>No conversation open</span>";
   let u = usageNow(lastUsage), who = "";
   // the meter follows the agent in use: a Codex task shows Codex's own 5-hour window
   const cs = tkShown() && TK.cur && tkSession(TK.cur), cw = lastCodexUsage && lastCodexUsage.windows;
@@ -8475,11 +8413,19 @@ function renderTopnav(){
          reset: cw[0].resets_at ? fmtCountdown(cw[0].resets_at - Date.now() / 1000) : ""};
     who = "Codex ";
   }
-  $("#tnUsageT").textContent = u ? `${who}5h ${Math.round(u.pct)}%` : "5h idle";
+  // an OpenCode task on z.ai's coding plan: its estimated 5-hour window, when the plan (so a %) is known
+  const zw = (lastSubs.find(x => x.id === "zai") || {windows: []}).windows[0];
+  if(cs && cs.provider === "opencode" && /^zai-coding-plan\//i.test(cs.model || "") && zw){
+    u = zw.used_pct != null ? {pct: zw.used_pct, of: "of z.ai's 5-hour limit (estimated)",
+         reset: zw.resets_at ? fmtCountdown(zw.resets_at - Date.now() / 1000) : ""} : null;
+    who = "z.ai ";
+  }
+  $("#tnUsageT").textContent = u ? `${who}5h ${Math.round(u.pct)}%` : who ? `${who}5h ${Math.round(zw.used).toLocaleString()} cr` : "5h idle";   // z.ai, no plan picked: credits
   $("#utilUsage").textContent = u ? Math.round(u.pct) + "%" : "";
   $("#tnUsageBar").style.width = u ? Math.min(100, u.pct).toFixed(0) + "%" : "0";
   $("#tnUsageBar").style.background = u ? pctColor(u.pct) : "";
-  $("#tnUsage").title = u ? `${Math.round(u.pct)}% ${u.of}${u.reset ? " · " + u.reset : ""} · click for the Usage tab` : "no 5-hour block running · click for the Usage tab";
+  $("#tnUsage").title = u ? `${Math.round(u.pct)}% ${u.of}${u.reset ? " · " + u.reset : ""} · click for the Usage tab` : who ? "z.ai credits used in 5 hours (estimated); pick your plan in the Ledger for a % · click for the Usage tab"
+    : "no 5-hour block running · click for the Usage tab";
 }
 $("#sbKeys").textContent = K("⌘K");
 $("#sbKeys").title = `Command palette (${K("⌘K")}) · shortcuts: ?`;
@@ -8489,9 +8435,6 @@ $("#sbProj").onclick = () => {
   el.focus();
 };
 $("#sbTerm").onclick = () => focusPane("cell-term");
-$("#crumb").onclick = ev => { if(ev.target.closest('[data-c="proj"]')) $("#sbProj").click(); };
-$("#tnSearch").onclick = () => openPalette("");
-$("#tnSearchK").textContent = K("⌘K");
 $("#tnUsage").onclick = () => focusPane("cell-usage");
 function resumeActive(){
   const [slug, id] = (state.active || "").split("/");
@@ -8659,7 +8602,7 @@ let fsHome = "";
 async function vizTab(view, keepInsp){       // (a review stays open on its own screen)
   // Tasks › Files holds the explorer and the Output folder while it shows: switch its sub-view there
   // (a background switch, keepInsp, only records the pane's tab: fxSync() restores it when Files closes)
-  if(typeof fxShown === "function" && fxShown()){ if(keepInsp) setTabs(".vtab", view); else fxSub(view === "viz" ? "output" : "files"); return true; }
+  if(fxShown()){ if(keepInsp) setTabs(".vtab", view); else fxSub(view === "viz" ? "output" : "files"); return true; }
   setTabs(".vtab", view);
   $("#vizview").style.display = view === "viz" ? "flex" : "none";
   $("#filesview").style.display = view === "files" ? "flex" : "none";
@@ -8796,8 +8739,8 @@ async function docPreview(path){
   add.textContent = !ta ? "Copy the text" : ta.id === "tkhtext" ? "Add to the handoff" : "Add to the task message";
   hand.hidden = !ta || ta.id === "tkhtext";
   body.textContent = "Converting to text…";
-  if(typeof fxShown === "function" && fxShown() && FX.sub === "files") fxDock(d);   // Tasks › Files: in its preview column
-  else { if(typeof fxUndock === "function") fxUndock(); showDialog(d); }
+  if(fxShown() && FX.sub === "files") fxDock(d);   // Tasks › Files: in its preview column
+  else { fxUndock(); showDialog(d); }
   let r;
   try{ r = await api("/api/doc/markdown?path=" + encodeURIComponent(path)); }
   catch(e){
@@ -8867,7 +8810,7 @@ function docAdd(){
   const r = DOC.cur, ta = docTarget();
   if(!r) return;
   DOC.box.close();
-  if(ta && ta.id === "tktext" && typeof fxShown === "function" && fxShown()) setScreen("conversation");   // from Tasks › Files
+  if(ta && ta.id === "tktext" && fxShown()) setScreen("conversation");   // from Tasks › Files
   if(ta) docInto(ta, docBlock(r));
   else copyText(docBlock(r), "the document text (no task is open)").catch(() => {});
 }
@@ -9848,8 +9791,9 @@ function watchPractice(){
 
 /* ---------- layouts: Workspace (conversation + one inspector) or All panes,
    and the Home start page ---------------------------------------------------- */
-function setLayout(l){
+function setLayout(l, keepScreen = false){
   if(!LAYOUTS.includes(l)) l = "workspace";
+  const sidebarChanged = (state.layout === "workspace") !== (l === "workspace");
   state.layout = l;
   for(const x of LAYOUTS) document.body.classList.toggle("lay-" + x, x === l);
   syncDrawer();
@@ -9857,7 +9801,8 @@ function setLayout(l){
   else loadHome();
   if(l === "task"){
     if(TK.inPane){ TK.inPane = false; TK.draft = null; tkMount(false); }
-    if(TK.cur && !TK.opening) openTask(TK.cur.id); else loadTasks();
+    if(TK.cur && !TK.opening) openTask(TK.cur.id);
+    else { if(!TK.cur && !TK.draft && !keepScreen) tkNewChat(); loadTasks(); }
   } else if(TK.inPane && TK_PANE_LAYOUTS.includes(l)){
     // back to the layout holding the agent chat: follow it again
     if(TK.cur && !TK.opening && !TK.abort) openTask(TK.cur.id, true);
@@ -9866,9 +9811,10 @@ function setLayout(l){
     if($("#gd").classList.contains("docked")) $("#gd").close();
   }
   inspMark(INSP);
+  if(sidebarChanged){ renderTree(); renderHistorySources(); }
   renderStatus();
   fitActive();
-  if(typeof railMark === "function" && $("#rail")) railMark();
+  areaMark();
 }
 function inspMark(name){
   if(!(name in INSP_CELL)) name = "plan";
@@ -9893,22 +9839,6 @@ function inspTab(name){
 document.querySelectorAll("#insptabs [data-insp]").forEach(t => t.onclick = () => inspTab(t.dataset.insp));
 $("#inspHide").onclick = () => setRight(false);
 $("#inspHide").title = `hide the inspector (${K("⌃0")}; ${K("⌃0")} again brings it back)`;
-$("#btnLayout").onclick = () => {
-  if(document.getElementById("menu")) return closeMenu();
-  openMenu($("#btnLayout"), m => {
-    for(const [l, name, title] of [["home", "Home", "where you left off, recent chats, setup"],
-                                   ["task", "Tasks", "one task: its conversation, composer and Review changes"],
-                                   ["workspace", "Workspace", "the conversation, the terminal below, one inspector on the right"],
-                                   ["panes", "All panes", "every pane at once, in a resizable grid"]]){
-      const it = menuItem(m, (state.layout === l ? "✓ " : "\u2003") + name, title, () => setLayout(l));
-      it.setAttribute("role", "menuitemradio"); it.setAttribute("aria-checked", state.layout === l);
-    }
-    m.appendChild(Object.assign(document.createElement("div"), {className: "sep"}));
-    const right = !$("#workspace").classList.contains("noright"), term = !$("#colL").classList.contains("termhidden");
-    menuItem(m, (right ? "Hide" : "Show") + " the right side", K("⌃0"), () => setRight(!right));
-    menuItem(m, (term ? "Hide" : "Show") + " the terminal", "", () => showTerm(!term));
-  }, "Layout");
-};
 // leave Home for the work layout you last used
 function leaveHome(){ if(state.layout === "home" || state.layout === "task") setLayout(savedLayout()); }
 
@@ -10051,7 +9981,6 @@ function renderHome(){
 
   // right column
   const steps = SETUP ? setupSteps(SETUP) : [], done = steps.filter(x => x.ok).length;
-  $("#hsetupN").textContent = steps.length ? `${done} of ${steps.length}` : "";
   let r = "";
   if(steps.length && done < steps.length)
     r += `<section class="hcard" id="hsetup" aria-labelledby="hset"><h3 class="htitle" id="hset">Finish setting up: ${done} of ${steps.length}</h3>
@@ -10122,7 +10051,7 @@ $("#homemain").onclick = async ev => {
   else if(act === "browse"){ setRight(true); focusPane("cell-viz"); vizTab("files"); }
   else if(act === "practice") startPractice();
   else if(act === "newtask"){ const sl = $("#hfolder").value, p = state.projects.find(x => x.slug === sl);
-    openNewTask(p && p.path); }
+    tkNewChat(p ? p.path : fsHome || "~"); }
   else if(act === "tasks") setLayout("task");
   else if(act === "agentsno"){ lsSet("ember-agents-card", "dismissed"); renderHome(); $("#homemain").focus(); }
   else if(act === "tprev" || act === "tnext"){
@@ -10139,34 +10068,6 @@ $("#homeside").onclick = async ev => {
   if(orReviewable(f.name)) return openReview(joinPath(HOME.viz_dir, f.name), "home");
   setRight(true); focusPane("cell-viz");
   if(await vizTab("viz")) showViz(f, HOME.viz_dir);
-};
-$("#homenav").onclick = ev => {
-  const b = ev.target.closest("[data-h]");
-  if(!b) return;
-  const go = {
-    home: () => $("#homemain").scrollTo(0, 0),
-    chats: () => { leaveHome(); $("#sbProj").click(); },
-    plans: () => { focusPane("cell-plan"); planTab("plan"); },
-    outputs: () => { focusPane("cell-viz"); vizTab("viz"); },
-    usage: () => focusPane("cell-usage"),
-    setup: () => { const c = $("#hsetup");
-      if(c){ c.scrollIntoView({block: "start"}); const x = c.querySelector("button"); if(x) x.focus(); }
-      else toast("Setup is complete.", {kind: "ok"}); },
-    settings: () => {
-      if(document.getElementById("menu")) return closeMenu();
-      openMenu(b, m => {
-        menuItem(m, "Theme…", "", () => pickTheme(b));
-        menuItem(m, "Add-ons", "", () => openAddons());
-        menuItem(m, NOTIFY.on ? "Alerts: turn off" : "Alerts: turn on", "", () => $("#btnNotify").click());
-        menuItem(m, SIMPLE() ? "Simple mode: turn off" : "Simple mode: turn on", "", () => setSimple(!SIMPLE()));
-        menuItem(m, "Keyboard shortcuts", "", openKeys);
-        menuItem(m, "Guided tour", "", startTour);
-        menuItem(m, "Glossary", "", openGloss);
-        menuItem(m, "Quit Ember", "stop the server", () => $("#btnQuit").click());
-      }, "Settings");
-    },
-  }[b.dataset.h];
-  go();
 };
 /* ---------- tasks ----------------------------------------------------------
    A task = a brief + a folder (plain or Git) + the agent sessions on it, each
@@ -10194,7 +10095,8 @@ async function loadTasks(){
   try{ TK.tasks = (await api("/api/tasks")).tasks; }catch(e){ return; }
   renderWait();
   if(TK.cur) TK.cur = TK.tasks.find(t => t.id === TK.cur.id) || null;
-  if(!TK.cur && TK.tasks.length && state.layout === "task") return openTask(TK.tasks[0].id);
+  if(!TK.cur && !TK.draft && state.layout === "task" && SCREEN === "conversation") tkNewChat();
+  if(TK.draft && !TK.inPane && state.layout === "task") tkDraftFolders();
   renderTaskList();
   if(tkShown()) renderTaskHead();
   renderAgentChatsIfChanged();
@@ -10226,7 +10128,7 @@ $("#tklist").onclick = ev => {
   const b = ev.target.closest("[data-task]");
   if(b){ tkList(false); openTask(b.dataset.task); }
 };
-$("#tkNew").onclick = () => { tkList(false); openNewTask(); };
+$("#tkNew").onclick = () => { tkList(false); tkNewChat(TK.cur && TK.cur.cwd); };
 $("#tkListToggle").onclick = () => tkList(!$("#tklist").classList.contains("open"));
 $("#taskview").addEventListener("keydown", e => {
   if(e.key === "Escape" && $("#tklist").classList.contains("open")){ tkList(false); $("#tkListToggle").focus(); }
@@ -10234,14 +10136,14 @@ $("#taskview").addEventListener("keydown", e => {
 
 // inPane: show it in the Session pane of All panes / Workspace instead of the Tasks view
 async function openTask(id, inPane){
-  const t = TK.tasks.find(x => x.id === id);
+  const t = TK.tasks.find(x => x.id === id) || (TK.cur && TK.cur.id === id ? TK.cur : null);
   if(!t) return;
   // a screen showing another task's file or diff never stays up under this one (referee 2026-11-27 M3)
   if(state.layout === "task"
      && ((SCREEN === "output" && typeof RV !== "undefined" && RV.task && RV.task !== id)
          || (SCREEN === "review" && typeof GD !== "undefined" && GD.task && GD.task !== id)))
     setScreen("conversation");
-  if(!TK.cur || TK.cur.id !== id) TK.sel = null;
+  if(!TK.cur || TK.cur.id !== id){ TK.sel = null; TK.to = null; TK.toSet = false; }   // To: was for the other task
   TK.cur = t; TK.draft = null; TK.msgs = []; TK.live = ""; TK.turn = null; TK.asks.clear(); TK.gen++;
   if(TK.diffFor !== id) TK.diff = null;
   // a long poll left open per switch would, after a few switches, use up WebKit's
@@ -10249,6 +10151,7 @@ async function openTask(id, inPane){
   if(TK.abort) TK.abort.abort();
   TK.abort = new AbortController();
   if(inPane){
+    ++openSeq; HIST.active = null;
     TK.inPane = true; tkMount(true); tkRevealProject(t.cwd);
     if(!TK_PANE_LAYOUTS.includes(state.layout)){ TK.opening = true; setLayout(savedLayout()); TK.opening = false; }
   } else {
@@ -10280,7 +10183,7 @@ async function openTask(id, inPane){
 function renderTaskHead(){
   const t = TK.cur;
   renderTeam(); tkSideRender();
-  $("#tkempty").hidden = !!t;
+  $("#tkin").hidden = !(!t && TK.draft && !TK.inPane);
   // the header stays: on a narrow window its ☰ is the way to the task list
   for(const el of ["#tkReview", "#tkMore", "#tkconv", "#tksum", "#tkcomposer"]) $(el).hidden = !t;
   cvSide(); cvHeadState();
@@ -10294,16 +10197,18 @@ function renderTaskHead(){
     $("#tkPause").setAttribute("aria-pressed", !!THR.th.paused);
     $("#tkCompare").textContent = THR.pick.size ? `Compare runs (${THR.pick.size})` : "Compare runs";
   }
-  if(!t && TK.draft){                 // a new chat in the Session pane, before its first message
+  if(!t && TK.draft){                 // a new chat before its first message
     const d = TK.draft;
-    $("#tkempty").hidden = true;
+    const to = tkTo(), target = to.kind === "each" && to.targets.length === 1 ? to.targets[0] : null;
     for(const el of ["#tkconv", "#tkcomposer"]) $(el).hidden = false;
-    $("#tktitle").textContent = "New chat with " + tkName(d.agent);
-    $("#tkmeta").innerHTML = `${esc(agentModelLabel(d.agent, d.model))} · <span title="${esc(d.cwd)}">${esc(baseName(d.cwd))}</span>`;
+    $("#tktitle").textContent = target ? "New chat with " + tkName(target.agent) : "New chat";
+    $("#tkmeta").innerHTML = `${target ? esc(agentModelLabel(target.agent, target.model)) + " · " : ""}<span title="${esc(d.cwd)}">${esc(baseName(d.cwd) || d.cwd)}</span>`;
     $("#tkconv")._h = null;
-    $("#tkconv").innerHTML = `<p class="hempty">${esc(tkName(d.agent))} works in ${esc(d.cwd)}. Type your first message below; it
-      also becomes the chat's title. Change the agent or model with + New chat → Agent.</p>`;
-    $("#tktext").placeholder = `Message ${tkName(d.agent, true)}…`;
+    const hint = !TK.inPane && !tkFolders().length
+      ? "No projects yet. To choose another folder, use New task with a brief in the task list menu."
+      : "Your first message starts the task and becomes its title.";
+    $("#tkconv").innerHTML = `<p class="hempty">${esc(hint)}</p>`;
+    $("#tktext").placeholder = target ? `Message ${tkName(target.agent, true)}…` : "Write your first message…";
     $("#tkstop").hidden = true;
     return;
   }
@@ -10338,11 +10243,9 @@ function renderTaskConv(){
   if(tkThreadOn()) return renderThread();
   const box = $("#tkconv"), sc = $("#tkscroll"), atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
   const s = tkSession(TK.cur), agent = tkName(s && s.provider, true);
-  const msg = (who, text, cls) => `<div class="tkmsg cvmsg ${cls}">${cvAv(cls === "user" ? "you" : s && s.provider)}
-    <div class="cvmain"><div class="cvmeta"><b>${who}</b></div>${cvBody(text, "tkbody")}</div></div>`;
-  let h = TK.msgs.map(m => m.role === "tool" ? `<div class="tktool">${esc(m.text)}</div>`
-    : msg(m.role === "user" ? "You" : agent, m.text, m.role)).join("");
-  if(TK.live) h += msg(agent, TK.live, "agent");
+  const provider = s && s.provider;
+  let h = TK.msgs.map(m => plainChatMessage(m, provider, agent)).join("");
+  if(TK.live) h += plainChatMessage({role: "agent", text: TK.live}, provider, agent);
   for(const a of TK.asks.values()){
     const p = a.params || {};
     h += `<div class="tkask" role="group" aria-label="${agent} asks for approval">
@@ -10355,6 +10258,12 @@ function renderTaskConv(){
   if(!s) h = `<p class="hempty">${esc(TK.cur.brief || "")}</p><p class="hempty">No agent has worked on this task yet. Send the brief below to start one.</p>`;
   box.innerHTML = h; box._h = null;
   if(atEnd) sc.scrollTop = sc.scrollHeight;
+}
+function plainChatMessage(m, provider, agent){
+  if(m.role === "tool") return `<div class="tktool">${esc(m.text)}</div>`;
+  const you = m.role === "user";
+  return `<div class="tkmsg cvmsg ${you ? "user" : "agent"}">${cvAv(you ? "you" : provider)}
+    <div class="cvmain"><div class="cvmeta"><b>${esc(you ? "You" : agent)}</b></div>${cvBody(m.text, "tkbody")}</div></div>`;
 }
 $("#tkconv").onclick = async ev => {
   const b = ev.target.closest("[data-ask]");
@@ -10396,7 +10305,11 @@ $("#tksum").onclick = ev => {
   const o = ev.target.closest("[data-out]");
   if(o) cvOutput(o.dataset.out);
 };
-$("#tkempty").onclick = ev => { if(ev.target.closest("[data-tk=new]")) openNewTask(); };
+$("#tkfolder").onchange = ev => {
+  if(!TK.draft) return;
+  TK.draft.cwd = ev.target.value; TK.draft.fixedFolder = true;
+  renderTaskHead();
+};
 
 // Review changes: the Code review screen when there is room, a drawer over the conversation otherwise
 async function tkReview(){
@@ -10466,24 +10379,33 @@ $("#tkMore").onclick = () => {
 // the composer: Codex gets a turn; Claude Code gets the text typed into its terminal
 $("#tkcomposer").onsubmit = async ev => {
   ev.preventDefault();
+  if($("#tksend").disabled) return;
   const text = $("#tktext").value.trim(), t = TK.cur;
   if(text && !t && TK.draft){          // a new chat's first message: the task, then the agent
-    const d = TK.draft;
-    $("#tksend").disabled = true;
+    const d = TK.draft, inPane = TK.inPane, to = tkTo();
+    $("#tksend").disabled = $("#tkfolder").disabled = $("#tkto").disabled = true;
     try{
+      const mentions = parseMentions(text);
       // made once: a retry after the agent failed to start reuses it, never a second task
-      if(!d.task){ d.task = (await api("/api/tasks", {cwd: d.cwd, brief: text})).id; await loadTasks(); }
-      if(d.agent === "pi"){ await tkStartAgent(TK.tasks.find(x => x.id === d.task) || {id: d.task, cwd: d.cwd}, d.agent, text, d.model); }
-      else {                                    // the team thread: this agent first, any agent after
-        TK.cur = TK.tasks.find(x => x.id === d.task) || {id: d.task, cwd: d.cwd, sessions: [], title: text};
-        await tkSendThread(text);
-        TK.draft = null;
-        await loadTasks();                      // the run linked its agent's session to the task
-        await openTask(d.task, TK.inPane);
-      }
+      const targets = mentions.targets.length ? mentions.targets : to.targets;
+      const one = !mentions.council && (mentions.targets.length > 0 || to.kind === "each") && targets.length === 1;
+      const roles = inPane ? undefined : {lead: one ? targets[0] : ROLE_DEF.lead};
+      d.task = await api("/api/tasks", d.task ? {id: d.task.id, brief: text, roles} : {cwd: d.cwd, brief: text, roles});
+      if(!inPane) lsSet("ember-tk-cwd", d.task.cwd);
+      await tkSendThread(text, d.task, to, mentions);
+      await loadTasks();
+      if(TK.draft !== d) return;
+      TK.cur = TK.tasks.find(t => t.id === d.task.id) || d.task;
+      if(!inPane && one && mentions.targets.length){ TK.to = null; TK.toSet = false; }
       $("#tktext").value = ""; cvChips();
-    }catch(e){ toast("Not started: " + e.message + " — your message is still in the box.", {kind: "err"}); }
-    finally{ $("#tksend").disabled = false; }
+      if(tkShown()) await openTask(d.task.id, inPane);
+      else TK.draft = null;
+    }catch(e){
+      if(TK.draft === d) toast("Not started: " + e.message + " — your message is still in the box.", {kind: "err"});
+    }finally{
+      $("#tksend").disabled = $("#tkto").disabled = false;
+      $("#tkfolder").disabled = !!(TK.draft && TK.draft.task);
+    }
     return;
   }
   if(!text || !t) return;
@@ -10551,7 +10473,7 @@ $("#tktext").addEventListener("blur", () => setTimeout(menClose, 120));
 /* ---------- Team (2026-11-27): roles, any model each; who does what now; @ picks who answers ----------
    The catalogue is the server's (GET /api/mcp/agents: Claude, Codex, and what OpenCode has connected —
    Gemini, z.ai, local…), the same list the lead dispatches from. */
-const TEAM = {cat: null, task: null, t: 0, subs: [], subTask: null, subT: 0, subBusy: false, rolesFor: null, only: null};
+const TEAM = {cat: null, task: null, loading: null, t: 0, subs: [], subTask: null, subT: 0, subBusy: false, rolesFor: null, only: null};
 const ROLE_DEF = {lead: {agent: "claude", model: ""}, reviewer: {agent: "codex", model: ""}, implementers: []};
 const roleOf = t => (t && t.roles) || ROLE_DEF;
 const sameAM = (a, b) => a && b && a.agent === b.agent && (a.model || "") === (b.model || "");
@@ -10560,11 +10482,16 @@ const pickLabel = x => famOf(x) + " · " + (x.model ? ((TEAM.cat || []).find(c =
 async function teamCat(force){
   const t = TK.cur;
   if(!t) return [];
+  if(TEAM.task === t.id && TEAM.loading) return TEAM.loading;
   if(force || TEAM.task !== t.id || !TEAM.cat || Date.now() - TEAM.t > 120000){
     if(TEAM.task !== t.id) TEAM.only = null;          // the agent filter is per task
     TEAM.task = t.id; TEAM.t = Date.now();
-    try{ TEAM.cat = (await api(`/api/mcp/agents?cwd=${encodeURIComponent(tkDir(t))}&task=${t.id}`)).agents || []; }
-    catch(e){ TEAM.cat = TEAM.cat || []; }
+    const request = api(`/api/mcp/agents?cwd=${encodeURIComponent(tkDir(t))}&task=${t.id}`)
+      .then(r => r.agents || [], () => TEAM.cat || []);
+    TEAM.loading = request;
+    const cat = await request;
+    if(TEAM.loading !== request) return cat;
+    TEAM.cat = cat; TEAM.loading = null;
     TEAM.rolesFor = null; renderTeam();
   }
   return TEAM.cat;
@@ -10724,7 +10651,7 @@ $("#tmnow").addEventListener("click", e => {
   const s = e.target.closest("[data-sfile]");
   if(s) return openSubagent(s.dataset.sslug, s.dataset.ssess, s.dataset.sfile);
   const r = e.target.closest("[data-srun]");
-  if(r){ document.body.classList.remove("tk-team"); $("#tkTeamBtn").setAttribute("aria-expanded", "false");
+  if(r){ tkDrawer("tk-team", "#tkTeamBtn", false);
     const card = $("#run-" + r.dataset.srun);
     if(card){ card.scrollIntoView({block: "center"}); card.classList.add("on"); setTimeout(() => card.classList.remove("on"), 1500); } }
 });
@@ -10738,8 +10665,8 @@ $("#tkconv").addEventListener("click", e => {
   if(g){ const h = g.closest(".cvtext").querySelector(`[data-toc="${g.dataset.tocGo}"]`); if(h) h.scrollIntoView({block: "start", behavior: smoothOrNot()}); }
 });
 $("#tkTeamBtn").onclick = () => {
-  const on = document.body.classList.toggle("tk-team");
-  $("#tkTeamBtn").setAttribute("aria-expanded", on);
+  const on = !document.body.classList.contains("tk-team");
+  tkDrawer("tk-team", "#tkTeamBtn", on);
   if(on){ renderTeam(); const f = $("#tkteam select"); if(f) f.focus(); }
 };
 $("#sbAsks").onclick = () => {
@@ -11086,18 +11013,21 @@ const RUN_STATUS = {running: "Working", asking: "Needs you", done: "Ready", fail
 // review notes (stored comments, your verdict, an accepted output) alone do not make a one-agent task a thread
 const tkThreadOn = () => !!(THR.th && THR.th.entries.some(e => !/^(comment|resolved|reopened|accepted)$/.test(e.kind) && !(e.kind === "verdict" && e.by === "you")));
 // the composer's choice: {targets: [{agent, model}], mode, kind: each|council|loop, chair, check}
+// New chat defaults' agent, as one a task's runs can use (Codex in a terminal → codex; Pi → claude)
+function runAgent(){ return modelKey(chatAgent()) === "codex" ? "codex" : chatAgent() === "opencode" ? "opencode" : "claude"; }
 function tkTo(){
   if(!TK.to){
     const L = TK.cur && roleOf(TK.cur).lead;   // a task: its lead; a draft chat: the agent picked for it
-    const a = L ? L.agent : modelKey(chatAgent()) === "codex" ? "codex" : chatAgent() === "opencode" ? "opencode" : "claude";
+    const a = L ? L.agent : runAgent();
     TK.to = {targets: [{agent: a, model: L ? L.model : chatModel(a)}], mode: "edit", kind: "each", chair: null, check: ""};
   }
   return TK.to;
 }
 function toLabel(to){
   const names = to.targets.map(t => tkName(t.agent, true) + (t.model ? " · " + agentModelLabel(t.agent, t.model) : ""));
-  if(to.kind === "council") return "To: council of " + to.targets.length + " (" + to.targets.map(t => tkName(t.agent, true)).join(", ") + ")";
+  if(to.kind === "council") return "To: council of " + to.targets.length + " (" + names.join(", ") + ")";   // with each model: a local one shows
   if(to.kind === "loop") return `Loop: ${names[0] || "?"} writes → ${names[1] || "?"} reviews`;
+  if(to.kind === "parallel") return "To: " + names.join(", ") + " · in parallel, each in its own worktree";
   return "To: " + names.join(", ") + (to.mode === "read" ? " · read-only" : "");
 }
 // who answers this one message: @lead @reviewer @council, @claude @codex @opencode (each with :model),
@@ -11132,12 +11062,14 @@ function parseMentions(text){
   out.text = rest.trim() || text.trim();
   return out;
 }
-async function tkSendThread(text){
-  const to = tkTo(), m = parseMentions(text);
+async function tkSendThread(text, t = TK.cur, to = tkTo(), m = parseMentions(text)){
   const targets = m.targets.length ? m.targets : to.targets;
-  const kind = m.council ? "council" : m.targets.length ? "each" : to.kind;
-  const t = TK.cur;
-  if(kind === "council"){
+  // @mentions keep "in parallel" (so two models of one agent can race: @codex:a @codex:b)
+  const kind = m.council ? "council" : m.targets.length && to.kind !== "parallel" ? "each" : to.kind;
+  if(kind === "parallel"){
+    if(targets.length < 2) throw new Error("In parallel takes 2 to 4 agents: tick another in To:, or address them with @");
+    await api("/api/council", {task: t.id, question: m.text, members: targets, chair: null, mode: "edit"});
+  } else if(kind === "council"){
     const members = targets.length >= 2 ? targets : [{agent: "claude", model: ""}, {agent: "codex", model: ""}];
     const chair = to.chair || members[0];
     await api("/api/council", {task: t.id, question: m.text, members, chair, mode: "read"});
@@ -11174,7 +11106,9 @@ const CV_VERB = {read: "Read", edit: "Edited", multiedit: "Edited", files: "Edit
                  bash: "Ran", command: "Ran", grep: "Searched", glob: "Listed", list: "Listed", ls: "Listed",
                  webfetch: "Fetched", websearch: "Searched the web for", task: "Ran agent", agent: "Ran agent",
                  todowrite: "Updated the to-do list"};
-function cvStep(s){
+// rich (the "Used N tools" list): a step with a file or a detail opens to show it: a command and its
+// output, a search and its results, an edit's diff; its file opens in the Files viewer
+function cvStep(s, rich, cwd){
   const k = String(s.kind || ""), v = CV_VERB[k.toLowerCase()];
   let t = String(s.text || "").replace(/^ran\s+/, "");
   if(t.toLowerCase().startsWith(k.toLowerCase() + ":")) t = t.slice(k.length + 1);
@@ -11186,8 +11120,28 @@ function cvStep(s){
   const verb = v || k.replace(/^mcp__/, "").replace(/__/g, " · ");
   const ic = ran ? CV_IC.play : /^(Read|Fetched)$/.test(v) ? CV_IC.file : /^(Edited|Wrote)$/.test(v) ? CV_IC.code : CV_IC.arrow;
   const st = s.status === "error" || s.status === "failed" ? " bad" : s.status === "started" || s.status === "inProgress" ? " live" : "";
-  return `<li class="cvstep${st}" title="${esc(s.text || "")}${st === " bad" ? " (failed)" : ""}">${ic}<span><b>${esc(verb)}</b>${t && v !== "Updated the to-do list"
-    ? " " + (ran ? `<code>${esc(t)}</code>` : esc(t)) : ""}${st === " bad" ? ` <em>failed</em>` : ""}</span></li>`;
+  const row = `${ic}<span>${s.sub ? "sub-agent · " : ""}<b>${esc(verb)}</b>${t && v !== "Updated the to-do list"
+    ? " " + (ran ? `<code>${esc(t)}</code>` : esc(t)) : ""}${st === " bad" ? ` <em>failed</em>` : ""}</span>`;
+  const title = `title="${esc(s.text || "")}${st === " bad" ? " (failed)" : ""}"`;
+  const paths = (s.paths || (s.path ? [s.path] : [])).filter(Boolean);
+  const body = rich ? (paths.length ? `<div class="cvfiles">${paths.map(f => `<button type="button" class="cvlink" data-file="${esc(cvAbs(f, cwd))}"
+      title="open ${esc(f)}">${CV_IC.file}${esc(baseName(f))}</button>`).join("")}</div>` : "")
+    + (s.detail ? (s.fmt === "diff" ? cvDiff(s.detail) : `<pre>${esc(s.detail)}</pre>`) : "") : "";
+  return body ? `<li class="cvstep has${st}" ${title}><details><summary>${row}</summary>${body}</details></li>`
+    : `<li class="cvstep${st}" ${title}>${row}</li>`;
+}
+const cvAbs = (f, cwd) => /^[~/]|^[A-Za-z]:[\\/]/.test(f) || !cwd ? f : joinPath(cwd, f);
+const cvDiff = d => `<div class="diff">${String(d).split("\n").map(l => `<div class="ln${/^(@@|\+\+\+ |--- |Index: |====)/.test(l) ? " hunk"
+  : l[0] === "+" ? " add" : l[0] === "-" ? " del" : ""}">${esc(l) || " "}</div>`).join("")}</div>`;
+// a file a step names: figures, PDFs and documents through the output opener, the rest in the Files viewer
+async function cvOpenFile(f){
+  if(isFigName(f) || isPdfName(f) || isDocName(f)) return cvOutput(f);
+  leaveHome(); setRight(true);
+  if(!await vizTab("files")) return;
+  await loadFs(f.replace(/[\\/][^\\/]*$/, ""));
+  ensureCookie();
+  setPreview("#fsframe", "#fspdf", "/api/fs/file?path=" + encodeURIComponent(f) + "&t=" + Date.now(), false, !/\.html?$/i.test(f));
+  focusPane("cell-viz");
 }
 // one agent answer, as in the Claude app: a small "who · model" line, the text, its tool calls folded under it
 function runCard(e, r, rep, compact){
@@ -11200,7 +11154,7 @@ function runCard(e, r, rep, compact){
   const usage = (rep && rep.usage) || r.usage;
   const asks = (THR.th.asks || []).filter(a => a.run === e.run);
   const name = tkName(e.agent), meta = runMeta(e);
-  const rows = list => `<ul class="cvsteps">${list.map(cvStep).join("")}</ul>`;
+  const rows = (list, rich) => `<ul class="cvsteps">${list.map(x => cvStep(x, rich, e.cwd)).join("")}</ul>`;
   const n = steps.length, more = [files.length ? files.length + " file" + (files.length === 1 ? "" : "s") : "",
     checks.length ? checks.length + " check" + (checks.length === 1 ? "" : "s") + " (reported)" : "", elapsed].filter(Boolean).join(" · ");
   return `<article class="run cvmsg${THR.pick.has(e.run) ? " on" : ""}${TEAM.only && TEAM.only !== e.agent + "|" + (e.model || "") ? " tkother" : ""}" id="run-${esc(e.run)}" data-run="${esc(e.run)}">
@@ -11223,7 +11177,7 @@ function runCard(e, r, rep, compact){
     ${st === "running" && n ? rows(steps.slice(-3)) : ""}${st === "running" ? `<span class="cvtyping" role="img" aria-label="${esc(name)} is working"><i></i><i></i><i></i></span>` : ""}
     <details class="cvused"><summary>${n ? `Used ${n} tool${n === 1 ? "" : "s"}` : "Details"}${more ? `<span> · ${more}</span>` : ""}</summary>
       <div class="act">
-        <h5>Tool calls the agent reported</h5>${n ? rows(steps) : `<div class="na">none reported</div>`}
+        <h5>Tool calls the agent reported</h5>${n ? rows(steps, true) : `<div class="na">none reported</div>`}
         <h5>Prompt sent</h5><pre>${esc(e.sent || e.prompt || "")}</pre>
         <h5>Context Ember attached</h5>${e.context ? `<pre>${esc(e.context)}</pre>` : `<div class="na">none besides Ember's standing note (Viz, Plan, figure comments)</div>`}
         <h5>Folder</h5><div style="font-family:var(--mono)">${esc(e.cwd || "")}</div>
@@ -11236,6 +11190,23 @@ function runCard(e, r, rep, compact){
       <label><input type="checkbox" data-runpick="${esc(e.run)}"${THR.pick.has(e.run) ? " checked" : ""}> Compare</label></div>
   </div>${compact ? "" : tkMargin(e, r, rep, files, n)}</article>`;
 }
+// a rebuild (innerHTML) puts every inner scroll box back at its top: a long prompt or a council member's
+// answer jumped up under the reader at each poll. Note the scrolled boxes by place (nearest id, class,
+// the heading before it, rank among twins), rebuild, then restore them. `rebuild` must reopen <details> first.
+function keepInnerScroll(root, rebuild){
+  const head = el => ((el.previousElementSibling || {}).textContent || "").slice(0, 40);
+  const twins = (c, el) => [...c.getElementsByTagName(el.tagName)].filter(x => x.className === el.className && head(x) === head(el));
+  const keep = [...root.querySelectorAll("pre, div")].filter(el => el.scrollTop > 0).map(el => {
+    const c = el.parentElement.closest("[id]"), box = c && root.contains(c) ? c : root;
+    return {id: box === root ? "" : box.id, el, rank: twins(box, el).indexOf(el), top: el.scrollTop};
+  });
+  rebuild();
+  for(const k of keep){
+    const box = k.id ? root.querySelector("#" + CSS.escape(k.id)) : root;
+    const now = box && [...box.getElementsByTagName(k.el.tagName)].filter(x => x.className === k.el.className && head(x) === head(k.el));
+    if(now && now[k.rank]) now[k.rank].scrollTop = k.top;
+  }
+}
 function renderThread(){
   const box = $("#tkconv"), sc = $("#tkscroll"), atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
   const th = THR.th, runs = Object.fromEntries((th.runs || []).map(r => [r.id, r]));
@@ -11247,13 +11218,15 @@ function renderThread(){
   const who = e => { const a = e.by || e.agent || (runE[e.run] || {}).agent;
     return !a || a === "you" ? "You" : esc(tkName(a, true)); };
   const plural = (k, w) => `${+k || 0} ${w}${+k === 1 ? "" : "s"}`;
+  const wtDone = new Map(), wtApplied = new Set();     // a run's last action (applied / discarded); runs ever applied
+  for(const x of th.entries) if(x.kind === "worktree"){ wtDone.set(x.run, x.action); if(x.action === "applied") wtApplied.add(x.run); }
   const seen = new Set();
   let h = "", day = "";
   for(const e of th.entries){
     const d = e.ts ? new Date(e.ts * 1000).toDateString() : day;
     if(d !== day && e.kind !== "reply"){ day = d; h += cvDateRule(e.ts); }
     if(e.kind === "message"){
-      const to = e.to === "council" ? "the council" : e.to === "loop" ? "a review loop" : (e.to || []).map(x => tkName(x.agent, true)).join(", ");
+      const to = e.to === "council" ? "the council" : e.to === "loop" ? "a review loop" : e.to === "parallel" ? "agents in parallel" : (e.to || []).map(x => tkName(x.agent, true)).join(", ");
       h += `<article class="thmsg cvme"><div class="cvbubble">${cvBody(e.text || "", "tkbody")}</div>
         <div class="cvmecap">You → ${esc(to)}${cvTime(e.ts)}</div></article>`;
     } else if(e.kind === "run" && !councilRuns.has(e.run)){
@@ -11272,14 +11245,24 @@ function renderThread(){
     } else if(e.kind === "council"){
       const mem = th.entries.filter(x => x.kind === "run" && x.council === e.council && x.role === "member");
       const chair = th.entries.find(x => x.kind === "run" && x.council === e.council && x.role === "chair");
-      let chairHtml = chair ? runCard(chair, runs[chair.run], reps[chair.run]) : cvCoord("users", `The chair (${esc(e.chair ? tkName(e.chair.agent) : "none")}) compares once every member has answered.`);
+      const par = e.mode === "edit" && !e.chair;
+      let chairHtml = chair ? runCard(chair, runs[chair.run], reps[chair.run]) : par ? "" : cvCoord("users", `The chair (${esc(e.chair ? tkName(e.chair.agent) : "none")}) compares once every member has answered.`);
       // [A1] in the chair's synthesis: a link to that member's card
       chairHtml = chairHtml.replace(/\[A(\d)\]/g, (x, n) => mem[n - 1] ? `<span class="cite" data-cite="${esc(mem[n - 1].run)}">[A${n}]</span>` : x);
-      h += `<div class="council"><div class="q">${CV_IC.users}<span>Council${e.mode === "edit" ? " (each in its own worktree)" : " · read-only"}: ${esc(e.question || "")}</span></div>
+      h += `<div class="council"><div class="q">${CV_IC.users}<span>${par ? "In parallel, each in its own worktree" : "Council" + (e.mode === "edit" ? " (each in its own worktree)" : " · read-only")}: ${esc(e.question || "")}</span></div>
         <div class="grid">${mem.map((x, i) => runCard(x, runs[x.run], reps[x.run], true).replace("<b>", `<b>A${i + 1} · `)).join("")}</div>${chairHtml}</div>`;
     } else if(e.kind === "revision"){
-      h += cvCoord("code", `Revision ${chip(e.revision, e.base)}
-        <span>· ${plural((e.files || []).length, "file")}: ${esc((e.files || []).join(", "))}</span>`);
+      // an agent of a parallel batch: its own changeset, to apply to the folder or discard
+      const st = e.council && wtDone.get(e.run), n = (e.files || []).length;
+      const acts = !e.council ? "" : `<span class="hact">${st === "discarded" ? `<span class="stat">${wtApplied.has(e.run) ? "Applied, then discarded" : "Discarded"}</span>`
+        : (st === "applied" ? `<span class="stat done">Applied</span>` : n ? `<button class="btn" data-wt="apply" data-wtrun="${esc(e.run)}">Apply to folder</button>` : "")
+          + `<button class="btn-quiet" data-wt="discard" data-wtrun="${esc(e.run)}">Discard</button>`}</span>`;
+      // named as its card above: A<n> · agent · model
+      const mi = e.council ? th.entries.filter(x => x.kind === "run" && x.council === e.council && x.role === "member").findIndex(x => x.run === e.run) : -1;
+      const rr = runs[e.run] || runE[e.run] || {};
+      const name = e.council ? `<b>${mi >= 0 ? "A" + (mi + 1) + " · " : ""}${who(e)}</b>${rr.model ? " · " + esc(agentModelLabel(rr.agent || e.agent, rr.model)) : ""} · ` : "";
+      h += cvCoord("code", `${name}Revision ${chip(e.revision, e.base)}
+        <span>· ${plural(n, "file")}${n ? ": " + esc((e.files || []).join(", ")) : ""}</span>`, acts);
     } else if(e.kind === "verdict"){
       // your verdicts carry `rev`, the review loop's `revision`; the open-comment count is the last
       // comment/resolved entry's `open` (server.py diff comment threads)
@@ -11327,8 +11310,10 @@ function renderThread(){
   const open = new Set([...box.querySelectorAll("details[open]")].map(key));
   const view = sc.getBoundingClientRect().top, kids = [...box.children];
   const i = kids.findIndex(c => c.getBoundingClientRect().bottom > view), y = i >= 0 ? kids[i].getBoundingClientRect().top : 0;
-  box.innerHTML = box._h = h;
-  for(const d of box.querySelectorAll("details")) if(open.has(key(d))) d.open = true;
+  keepInnerScroll(box, () => {
+    box.innerHTML = box._h = h;
+    for(const d of box.querySelectorAll("details")) if(open.has(key(d))) d.open = true;
+  });
   if(atEnd) sc.scrollTop = sc.scrollHeight;
   else if(i >= 0 && box.children[i]){ const dy = box.children[i].getBoundingClientRect().top - y; if(dy) sc.scrollTop += dy; }
 }
@@ -11340,10 +11325,22 @@ function threadHeadChips(){
   return Object.values(latest).map(r => `<span class="pill ${r.status}" title="${esc(agentModelLabel(r.agent, r.model))}">${esc(tkName(r.agent, true))}${r.model ? " · " + esc(agentModelLabel(r.agent, r.model)) : ""} · ${RUN_STATUS[r.status] || r.status}</span>`).join("");
 }
 $("#tkconv").addEventListener("click", async ev => {
-  const b = ev.target.closest("[data-thask],[data-runstop],[data-runallow],[data-runfwd],[data-cite],[data-rev],[data-runmenu],[data-out]");
+  const b = ev.target.closest("[data-thask],[data-runstop],[data-runallow],[data-runfwd],[data-cite],[data-rev],[data-runmenu],[data-out],[data-file],[data-wt]");
   if(!b) return;
   try{
     if(b.dataset.runmenu) cvRunMenu(b);
+    else if(b.dataset.file) cvOpenFile(b.dataset.file);
+    else if(b.dataset.wt){
+      const r = ((THR.th && THR.th.runs) || []).find(x => x.id === b.dataset.wtrun) || {};
+      const other = THR.th.entries.find(x => x.kind === "worktree" && x.action === "applied" && x.run !== b.dataset.wtrun
+        && THR.th.entries.some(y => y.kind === "revision" && y.run === x.run && y.council === (THR.th.entries.find(z => z.kind === "revision" && z.run === b.dataset.wtrun) || {}).council));
+      if(b.dataset.wt === "apply" && other && !await ask("Apply on top of the change already applied?",
+        "Another agent's copy from this batch is already in the folder. Ember applies this one only if it does not touch the same lines; the two changes would then be mixed.", "Apply", false)) return;
+      if(b.dataset.wt === "discard" && !await ask("Discard this copy?", `${tkName(r.agent || "")}'s worktree and branch are deleted; what it changed there is lost unless you applied it.`, "Discard", true)) return;
+      b.disabled = true;
+      await api("/api/worktree/" + b.dataset.wt, {task: TK.cur.id, run: b.dataset.wtrun});
+      if(b.dataset.wt === "apply") toast("Applied to the folder: " + tkName(r.agent || "") + "'s change.");
+    }
     else if(b.dataset.out) cvOutput(b.dataset.out);
     else if(b.dataset.thask){
       await api(`/api/${b.dataset.agent}/approve`, {id: b.dataset.thask, decision: b.dataset.d});
@@ -11367,7 +11364,7 @@ $("#tkconv").addEventListener("click", async ev => {
           });
       }, "Send on");
     }
-  }catch(e){ toast(e.message, {kind: "err"}); }
+  }catch(e){ toast(e.message, {kind: "err"}); b.disabled = false; }
 });
 $("#tkconv").addEventListener("change", ev => {
   const c = ev.target.closest("[data-runpick]");
@@ -11426,11 +11423,12 @@ async function openTo(){
   box.innerHTML = `<div class="totbl">${ags.map(a => `<label style="display:flex;gap:6px;align-items:center">
       <input type="checkbox" data-toa="${a}"${to.targets.some(t => t.agent === a) ? " checked" : ""}> ${esc(tkName(a))}</label>
       <select data-tom="${a}" data-loading="1" aria-label="${esc(tkName(a))}'s model"><option value="">loading models…</option></select>`).join("")}</div>
-    <label style="display:flex;gap:6px;margin-top:10px"><input type="checkbox" id="toedit"${to.mode === "edit" ? " checked" : ""}> Can edit files (otherwise read-only; a council is always read-only)</label>
+    <label style="display:flex;gap:6px;margin-top:10px"><input type="checkbox" id="toedit"${to.mode === "edit" ? " checked" : ""}> Can edit files (otherwise read-only; a council is always read-only; in parallel always edits)</label>
     <div class="tokind" role="radiogroup" aria-label="How they answer">
       <label><input type="radio" name="tokind" value="each"${to.kind === "each" ? " checked" : ""}> Each answers on its own</label>
       <label><input type="radio" name="tokind" value="council"${to.kind === "council" ? " checked" : ""}> Council: 2–4 answer independently, then a chair compares.
         Chair: <select id="tochair"></select></label>
+      <label><input type="radio" name="tokind" value="parallel"${to.kind === "parallel" ? " checked" : ""}> In parallel (Git): 2–4 work at once on the same brief, each in its own copy of the folder; you apply one.</label>
       <label><input type="radio" name="tokind" value="loop"${to.kind === "loop" ? " checked" : ""}> Review loop (Git): the first writes, the second reviews the exact revision, one round of changes.
         Check: <input type="text" id="tocheck" placeholder="e.g. pytest -q" value="${esc(to.check || "")}"></label>
     </div><p class="hmeta" id="tonote"></p>`;
@@ -11456,11 +11454,12 @@ $("#tktodone").onclick = () => {
     targets.push({agent: c.dataset.toa, model: sel.dataset.loading ? was(c.dataset.toa) : sel.value}); });
   const kind = (box.querySelector("[name=tokind]:checked") || {}).value || "each";
   if(!targets.length){ toast("Pick at least one agent.", {kind: "warn"}); return; }
+  if(kind === "parallel" && targets.length < 2){ toast("Working in parallel takes 2 to 4 agents: tick another one.", {kind: "warn"}); return; }
   if(kind === "council" && targets.length < 2){ toast("A council needs 2 to 4 agents: tick another one.", {kind: "warn"}); return; }
   if(kind === "loop" && targets.length !== 2){ toast("A review loop takes exactly 2 agents: the first writes, the second reviews.", {kind: "warn"}); return; }
   const ca = $("#tochair") && $("#tochair").value;
   TK.toSet = true;
-  TK.to = {targets, mode: $("#toedit").checked ? "edit" : "read", kind, check: ($("#tocheck") || {}).value || "",
+  TK.to = {targets, mode: kind === "parallel" || $("#toedit").checked ? "edit" : "read", kind, check: ($("#tocheck") || {}).value || "",
            chair: ca ? {agent: ca, model: (targets.find(t => t.agent === ca) || {}).model || chatModel(ca)} : null};
   $("#tktodlg").close();
   renderTaskHead();
@@ -11469,7 +11468,8 @@ $("#tktodone").onclick = () => {
 
 /* ---------- New chats: which agent, which model ---------------------------
    One choice, used by + New chat (sidebar, palette, a project's + chat):
-   Claude Code in a terminal; Codex or OpenCode as a chat in the Session pane
+   Claude Code in a terminal, or as that same chat from a project's + chat;
+   Codex or OpenCode as a chat in the Session pane
    (the task conversation, moved there: TK.inPane); Codex's own terminal UI; Pi.
    Claude's model stays in its options (CHAT_OPTS, ember-chatopts); the others'
    in ember-agent. A model "<runtime>/<id>" runs on this computer (LM Studio,
@@ -11607,11 +11607,14 @@ function setChatModel(a, id){
   if(id) o.model = id; else delete o.model;
   lsSet("ember-chatopts", JSON.stringify(o));
 }
-// a project's + chat: pick the model (kept for new chats) and start; Pi has no model list
+// a project's + chat: pick the model (kept for new chats) and start; Pi has no model list.
+// Claude Code opens the Tasks chat too, as a draft with that model; its terminal
+// stays one step away (+ claude, ⌘K's "New claude terminal", ＋ New chat)
 async function projChatMenu(anchor, o){
   const a = chatAgent();
   if(a === "pi") return startChat(a, o);
   const list = await agentModels(a), cur = chatModel(a);
+  const go = () => a === "claude" ? tkDraftChat(a, o.cwd) : startChat(a, o);
   openMenu(anchor, m => {
     let group = null;
     const hdr = t => m.appendChild(Object.assign(document.createElement("div"), {className: "hdr", textContent: t}));
@@ -11619,7 +11622,7 @@ async function projChatMenu(anchor, o){
     for(const x of list){
       if(x.group && x.group !== group) hdr(x.group);
       group = x.group;
-      const it = menuItem(m, (x.id === cur ? "✓ " : " ") + x.label, "", () => { setChatModel(a, x.id); startChat(a, o); });
+      const it = menuItem(m, (x.id === cur ? "✓ " : " ") + x.label, "", () => { setChatModel(a, x.id); go(); });
       it.setAttribute("role", "menuitemradio"); it.setAttribute("aria-checked", x.id === cur);
     }
     m.appendChild(Object.assign(document.createElement("div"), {className: "sep"}));
@@ -11677,23 +11680,61 @@ function tkLeavePane(){
   tkMount(false);
 }
 // a new chat, before its first message: nothing is created until you send
-function tkDraftChat(agent, cwd){
+function tkDraftChat(agent, cwd, here){
   if(TK.abort){ TK.abort.abort(); TK.abort = null; }
   TK.cur = null; TK.gen++; TK.msgs = []; TK.asks.clear(); TK.turn = null; TK.live = ""; TK.diff = null;
   THR.th = null; THR.pick.clear();
   TK.draft = {agent, cwd, model: chatModel(agent)};
   TK.to = {targets: [{agent, model: chatModel(agent)}], mode: "edit", kind: "each", chair: null, check: ""}; TK.toSet = false;
   agentModels(agent).then(() => { if(TK.draft && !TK.cur) renderTaskHead(); });     // the model's name
+  if(here){                                   // Tasks: the chat is the task view itself
+    $("#tktext").value = ""; cvChips(); menClose();
+    if(TK.inPane){ TK.inPane = false; tkMount(false); }   // out of the Session pane first, or setLayout drops the draft
+    if(state.layout !== "task") setLayout("task");
+    if(SCREEN !== "conversation") setScreen("conversation");
+    renderTaskList(); renderTaskHead(); $("#tktext").focus();
+    return;
+  }
+  ++openSeq; HIST.active = null;
   TK.inPane = true; tkMount(true);
   if(!TK_PANE_LAYOUTS.includes(state.layout)){ TK.opening = true; setLayout(savedLayout()); TK.opening = false; }
   state.active = null; tkRevealProject(cwd);
   renderTaskHead();
   focusPane("cell-main"); $("#tktext").focus();
 }
+// the folders a new Tasks chat can work in: projects (most recent first), then live tasks' other folders
+function tkFolders(){
+  const out = [], seen = new Set(), add = x => { if(x && !seen.has(normPath(x))){ seen.add(normPath(x)); out.push(x); } };
+  for(const p of state.projects || []) add(p.path);
+  for(const t of TK.tasks) if(!t.archived) add(t.cwd);
+  return out;
+}
+function tkChatFolder(folders){
+  const last = lsGet("ember-tk-cwd");
+  return folders.find(path => normPath(path) === normPath(last)) || folders[0] || fsHome || "~";
+}
+// Projects and tasks can finish loading after a draft opens. Keep an explicit folder choice.
+function tkDraftFolders(){
+  const d = TK.draft, select = $("#tkfolder"), folders = tkFolders();
+  if(!d.fixedFolder && !d.task && !$("#tksend").disabled) d.cwd = tkChatFolder(folders);
+  if(!folders.includes(d.cwd)) folders.unshift(d.cwd);
+  if(folders.length !== select.options.length || folders.some((path, i) => path !== select.options[i].value)){
+    select.innerHTML = folders.map(path => `<option value="${esc(path)}" title="${esc(path)}">${esc(baseName(path) || path)}</option>`).join("");
+  }
+  select.value = d.cwd;
+  select.disabled = !!d.task || $("#tksend").disabled;
+}
+function tkNewChat(cwd){
+  tkDraftChat(runAgent(), cwd || tkChatFolder(tkFolders()), true);
+  TK.draft.fixedFolder = !!cwd;
+  tkDraftFolders();
+  renderTaskHead();
+}
 // its project open in the sidebar, where the chat's row is (no Claude session highlighted)
 function tkRevealProject(cwd){
   const p = (state.projects || []).find(x => x.path && normPath(x.path) === normPath(cwd));
   if(p) state.openProject = p.slug;
+  else if(state.layout === "workspace") state.openProject = historyProjectKey(cwd);
   state.active = null;
   agentChatSig = "";               // the row's highlight moves: draw again
   renderAgentChatsIfChanged();
@@ -11722,12 +11763,157 @@ function agentChatRow(t){
 }
 let agentChatSig = "";
 function renderAgentChatsIfChanged(){
-  const sig = TK.tasks.filter(t => !t.archived && t.sessions.some(s => s.provider !== "claude"))
-    .map(t => [t.id, t.title, t.sessions.length, tkState(t)].join(":")).join("|") + (TK.inPane && TK.cur ? "@" + TK.cur.id : "");
+  const sig = TK.tasks.filter(t => t.thread_chat || t.sessions.length)
+    .map(t => [t.id, t.updated, t.thread_chat, t.sessions.length, tkState(t)].join(":")).join("|") + (TK.inPane && TK.cur ? "@" + TK.cur.id : "");
   if(sig === agentChatSig) return;
   agentChatSig = sig;
-  if(state.projects && state.projects.length) renderTree();
+  renderTree();
 }
+
+// History combines Ember's task conversations with the agents' stored sessions.
+function historyAgentLabel(provider, model){
+  if(provider === "opencode" && /^(zai|zhipu)[^/]*\//i.test(model || ""))
+    return "z.ai · " + model.slice(model.indexOf("/") + 1);
+  return tkName(provider) + (model ? " · " + model : "");
+}
+const historySessionKey = (provider, id) => "history:" + provider + ":" + id;
+const historyProjectKey = cwd => HISTORY_PROJECT_PREFIX + normPath(cwd);
+function historyTree(){
+  const rows = new Map(), claimed = new Set(), claude = new Set();
+  const add = (cwd, row) => {
+    const path = normPath(cwd);
+    if(!rows.has(path)) rows.set(path, []);
+    rows.get(path).push(row);
+  };
+  const profile = PROF && normPath(PROF.active);
+  const projectPaths = new Set(state.projects.map(p => normPath(p.path)));
+  for(const t of TK.tasks){
+    if(!t.thread_chat && !t.sessions.length) continue;
+    const single = t.sessions.length === 1 && t.sessions[0];
+    if(!t.thread_chat && single && single.provider === "claude" &&
+       (!single.root || normPath(single.root) === profile) && projectPaths.has(normPath(t.cwd))) continue;
+    for(const s of t.sessions){
+      claimed.add(historySessionKey(s.provider, s.id));
+      if(s.provider === "claude" && (!s.root || normPath(s.root) === profile)) claude.add(s.id);
+    }
+    const participants = t.sessions.length ? t.sessions : [roleOf(t).lead];
+    const label = [...new Set(participants.map(s => historyAgentLabel(s.provider || s.agent, s.model)))].join(" / ");
+    add(t.cwd, {key: "a:" + t.id, task: t, title: t.title, label, updated: t.updated, archived: t.archived});
+  }
+  for(const source of HIST.sources){
+    for(const s of source.sessions || []){
+      const key = historySessionKey(s.provider, s.id);
+      if(claimed.has(key)) continue;
+      claimed.add(key);
+      add(s.cwd, {...s, key, label: historyAgentLabel(s.provider, s.model)});
+    }
+  }
+  const latest = chats => chats.reduce((time, r) => Math.max(time, r.updated || 0), 0);
+  const projects = state.projects.map(p => {
+    const chats = rows.get(normPath(p.path)) || [];
+    return {...p, sessions: p.sessions + chats.length, mtime: Math.max(p.mtime, latest(chats))};
+  });
+  for(const [cwd, chats] of rows){
+    if(!projectPaths.has(cwd)) projects.push({
+      slug: historyProjectKey(cwd), path: cwd, sessions: chats.length, mtime: latest(chats), local: true
+    });
+  }
+  projects.sort((a, b) => b.mtime - a.mtime);
+  return {projects, rows, claude};
+}
+function historyRow(row){
+  const el = document.createElement("div");
+  const on = row.task ? TK.inPane && TK.cur && TK.cur.id === row.task.id : HIST.active === row.key;
+  el.className = "sess" + (on ? " active" : "");
+  el.setAttribute("aria-selected", !!on);
+  el.innerHTML = `<div class="t" title="${esc(row.title)}">${esc(row.title)}</div>
+    <div class="m" title="${esc(row.label)}"><span class="agentmark">${esc(row.label)}</span>
+    ${fmtDate(row.updated)}${row.archived ? " · archived" : ""}</div>`;
+  el.onclick = () => row.task ? openTask(row.task.id, true) : openHistorySession(row);
+  return el;
+}
+async function historyPage(source, more = false){
+  if(source.loading) return;
+  source.loading = true;
+  const cursor = more ? source.next : null;
+  renderHistorySources();
+  try{
+    const page = await api("/api/history?" + new URLSearchParams({source: source.id, ...(cursor ? {cursor} : {})}));
+    const sessions = new Map((more || source.paged ? source.sessions || [] : []).map(s => [s.id, s]));
+    for(const s of page.sessions) sessions.set(s.id, s);
+    source.sessions = [...sessions.values()];
+    if(more || !source.paged) source.next = page.next;
+    source.paged ||= more;
+    source.error = false; source.at = Date.now();
+    if(state.layout === "workspace") renderTree();
+  }catch(e){ source.error = true; source.at = Date.now(); }
+  finally{ source.loading = false; renderHistorySources(); }
+}
+function renderHistorySources(){
+  const bar = $("#historySources");
+  bar.hidden = state.layout !== "workspace";
+  for(const source of HIST.sources){
+    let b = bar.querySelector(`[data-source="${source.id}"]`);
+    if(!b){
+      b = document.createElement("button"); b.className = "btn-quiet"; b.dataset.source = source.id;
+      b.onclick = () => historyPage(source, !!source.next);
+      bar.appendChild(b);
+    }
+    b.hidden = !(source.loading || source.next || source.error);
+    b.disabled = !!source.loading;
+    b.textContent = source.loading ? `Loading ${source.name}…` :
+      source.error ? `Retry ${source.name} history` : `Load older ${source.name}`;
+  }
+}
+function refreshHistory(){
+  if(state.layout !== "workspace") return;
+  for(const source of HIST.sources) if(!source.at || Date.now() - source.at >= 30000) historyPage(source);
+}
+async function openHistorySession(row, limit = 200){
+  tkLeavePane();
+  const my = ++openSeq, main = $("#main");
+  HIST.active = row.key; state.active = null; VIEW = null;
+  state.openProject = (state.projects.find(p => normPath(p.path) === normPath(row.cwd)) || {}).slug || historyProjectKey(row.cwd);
+  setPlanProject(row.cwd); renderTree(); updateHash();
+  const head = document.createElement("div");
+  head.id = "shead";
+  head.innerHTML = `<h2>${esc(row.title)}</h2><div class="meta">${esc(row.label)} · <span title="${esc(row.cwd)}">${esc(baseName(row.cwd) || row.cwd)}</span>
+    <button type="button" class="btn" id="historyContinue">Continue chat</button></div>`;
+  mountHeader(head);
+  const button = $("#historyContinue");
+  button.disabled = true;
+  showState(main, "loading", "Loading conversation…");
+  try{
+    const {messages} = await api("/api/task/messages?" +
+      new URLSearchParams({provider: row.provider, id: row.id, cwd: row.cwd, limit}));
+    if(my !== openSeq) return;
+    const more = messages.length === limit && limit < 4000;
+    main.innerHTML = `<div id="timeline">${more ? '<button type="button" class="btn" id="historyOlder">Load older messages</button>' : ""}
+      ${messages.map(m => plainChatMessage(m, row.provider, historyAgentLabel(row.provider, m.model || row.model))).join("") ||
+         '<p class="hempty">No messages in this conversation.</p>'}</div>`;
+    if(more) $("#historyOlder").onclick = () => openHistorySession(row, Math.min(4000, limit * 2));
+    main.scrollTop = limit === 200 ? main.scrollHeight : 0;
+    button.disabled = false;
+    button.onclick = async () => {
+      button.disabled = true;
+      const model = [...messages].reverse().find(m => m.model)?.model || row.model;
+      try{
+        const lead = {agent: row.provider, model};
+        const task = await api("/api/tasks", {cwd: row.cwd, title: row.title, roles: {lead}, reuse_link: true,
+          link: {provider: row.provider, id: row.id, model}});
+        await loadTasks();
+        if(!TK.tasks.some(t => t.id === task.id)) TK.tasks.unshift(task);
+        if(my === openSeq && state.layout === "workspace") await openTask(task.id, true);
+      }catch(e){ toast("Could not continue this chat: " + e.message, {kind: "err"}); }
+      finally{ button.disabled = false; }
+    };
+    main.focus({preventScroll: true});
+  }catch(e){
+    if(my === openSeq) showState(main, "error", "Could not open this conversation: " + e.message,
+                                {label: "Retry", run: () => openHistorySession(row, limit)});
+  }
+}
+poll(refreshHistory, 30000);
 
 /* The release smoke test (tools/smoke_app.py window) opens the native window
    at #selftest=pdf: draw vendor/selftest.pdf (a black square) with pdf.js and
@@ -11748,12 +11934,11 @@ async function pdfSelftest(){
   api("/api/selftest", r).catch(() => {});
 }
 if(location.hash === "#selftest=pdf") pdfSelftest();
-$("#tnHome").onclick = () => setLayout("home");
 
-/* ==== design 2026-11-27 · rail ====
-   The left rail: Home, the task screens (Conversation, Code review, Output review, Agent activity,
-   Project graph), search, layout and settings. A screen is body.scr-<name> inside the Tasks layout;
-   each screen's block listens for "ember:screen" and builds itself when shown. */
+/* ==== design 2026-11-27 · task screens ====
+   The task screens (Conversation, Code review, Output review, Agent activity, Project graph).
+   A screen is body.scr-<name> inside the Tasks layout; each screen's block listens for
+   "ember:screen" and builds itself when shown. */
 const SCREENS = ["conversation", "review", "output", "activity", "graph"];
 var SCREEN = (() => { const x = lsGet("ember-screen"); return SCREENS.includes(x) ? x : "conversation"; })();
 function setScreen(name, opts){
@@ -11761,22 +11946,14 @@ function setScreen(name, opts){
   const prev = SCREEN;
   SCREEN = name; lsSet("ember-screen", name);
   for(const x of SCREENS) document.body.classList.toggle("scr-" + x, x === name);
-  if(state.layout !== "task") setLayout("task");
-  railMark();
+  if(state.layout !== "task") setLayout("task", name !== "conversation");
+  else if(name === "conversation" && !TK.cur && !TK.draft) tkNewChat();
+  areaMark();
   document.dispatchEvent(new CustomEvent("ember:screen", {detail: {name, prev, opts: opts || {}}}));
 }
-function railMark(){
-  areaMark();
-  const task = state.layout === "task";
-  document.querySelectorAll("#rail [data-screen]").forEach(b =>
-    b.setAttribute("aria-current", task && b.dataset.screen === SCREEN ? "page" : "false"));
-  $("#tnHome").setAttribute("aria-current", state.layout === "home" ? "page" : "false");
-  $("#btnLayout").setAttribute("aria-current", ["workspace", "panes"].includes(state.layout) ? "page" : "false");
-}
 for(const x of SCREENS) document.body.classList.toggle("scr-" + x, x === SCREEN);
-document.querySelectorAll("#rail [data-screen]").forEach(b => b.onclick = () => setScreen(b.dataset.screen));
-$("#btnMe").onclick = ev => {
-  const b = ev.currentTarget;
+/* the settings menu (the sidebar's More…, Setup's fallback), anchored on the button that opened it */
+function settingsMenu(b){
   if(document.getElementById("menu")) return closeMenu();
   openMenu(b, m => {
     menuItem(m, "Theme…", "", () => pickTheme(b));
@@ -11789,8 +11966,8 @@ $("#btnMe").onclick = ev => {
     menuItem(m, "Glossary", "", openGloss);
     menuItem(m, "Quit Ember", "stop the server", () => $("#btnQuit").click());
   }, "Settings");
-};
-railMark();
+}
+areaMark();
 
 /* ==== design · shell (JS) ==== */
 /* the sidebar's utility list (the mock's Terminal / Plan / Usage / Files / Config), More… = the settings menu */
@@ -11800,7 +11977,7 @@ const UTIL = {term: () => focusPane("cell-term"), usage: () => focusPane("cell-u
   files: () => { setRight(true); vizTab("files"); focusPane("cell-viz"); }};
 document.querySelectorAll("#sidefoot [data-util]").forEach(b => b.onclick = () => UTIL[b.dataset.util]());
 $('#sidefoot [data-util="term"] kbd').textContent = K("⌃2");
-$("#btnSideMore").onclick = ev => $("#btnMe").onclick({currentTarget: ev.currentTarget});
+$("#btnSideMore").onclick = ev => settingsMenu(ev.currentTarget);
 /* ==== end design · shell (JS) ==== */
 
 /* ==== design · conversation (JS) ==== */
@@ -11820,11 +11997,10 @@ var CV_IC = {
 };
 // a run's status as the shared .stat (colour and text)
 var CV_ST = {running: "working", asking: "needs", done: "done", failed: "failed", stopped: "waiting"};
-// avatars: the agent's mark (Cl, Cx, Oc, Pi) on its colour; you: the rail's letter
+// avatars: the agent's mark (Cl, Cx, Oc, Pi) on its colour; you: YOU_INITIAL
 function cvAv(a, sm){
   const mark = {claude: "Cl", codex: "Cx", opencode: "Oc", pi: "Pi"}[a];
-  const me = (($("#btnMe").firstChild || {}).textContent || "").trim().slice(0, 1) || "Y";
-  return `<span class="av${sm ? " sm" : ""} av-${mark ? a : "you"}" aria-hidden="true">${mark || esc(me)}</span>`;
+  return `<span class="av${sm ? " sm" : ""} av-${mark ? a : "you"}" aria-hidden="true">${mark || esc(YOU_INITIAL)}</span>`;
 }
 function cvTime(ts){
   return ts ? `<time datetime="${new Date(ts * 1000).toISOString()}">${new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}</time>` : "";
@@ -11916,7 +12092,7 @@ function cvToHtml(to){
 // the sidebar: folder, agents, branch, the 5-hour meter
 function cvSide(){
   const t = TK.cur, cwd = t ? t.cwd : TK.draft ? TK.draft.cwd : "";
-  const name = cwd ? baseName(cwd) : "No task open";
+  const name = cwd ? baseName(cwd) || cwd : "No task open";
   $("#tkProj .tkpmark").textContent = cwd ? name[0].toUpperCase() : "·";
   $("#tkProj b").textContent = name;
   $("#tkProj small").textContent = cwd ? shortHome(cwd) : "pick or start a task";
@@ -12091,6 +12267,34 @@ async function cvClip(dir){
     if(!d.entries.length) menuItem(m, "(empty folder)", "", () => {});
   }, "Attach a file");
 }
+// drop files on the composer: each is copied into <task folder>/.ember-attachments/ and attached as a path
+// (the browser never gives a dropped file's own path; the paperclip stays the keyboard way)
+const CV_DROP_MAX = 20 * 1024 * 1024;
+const cvB64 = f => new Promise((ok, no) => { const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+async function cvDropFiles(files){
+  const dir = TK.cur ? tkDir(TK.cur) : TK.draft ? TK.draft.cwd : "";
+  if(!dir) return toast("Pick the project in In first, then drop the file", {kind: "err"});
+  for(const f of files){
+    if(f.size > CV_DROP_MAX){ toast(`${f.name} is over 20 MB: not attached`, {kind: "err"}); continue; }
+    try{ cvAttach((await api("/api/upload", {dir, name: f.name, data: await cvB64(f)})).path); announce("Attached " + f.name); }
+    catch(e){ toast(`Could not attach ${f.name}: ${e.message}`, {kind: "err"}); }
+  }
+}
+{
+  const form = $("#tkcomposer"), hasFiles = e => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes("Files");
+  let depth = 0;
+  form.addEventListener("dragenter", e => { if(hasFiles(e)){ e.preventDefault(); depth++; form.classList.add("dropping"); } });
+  form.addEventListener("dragover", e => { if(hasFiles(e)){ e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+  form.addEventListener("dragleave", () => { if(--depth <= 0){ depth = 0; form.classList.remove("dropping"); } });
+  form.addEventListener("drop", e => {
+    if(!hasFiles(e)) return;
+    e.preventDefault(); e.stopPropagation(); depth = 0; form.classList.remove("dropping");
+    cvDropFiles([...e.dataTransfer.files]);
+  });
+  // a file dropped anywhere else must not replace the page with the file
+  for(const t of ["dragover", "drop"]) window.addEventListener(t, e => { if(hasFiles(e)) e.preventDefault(); });
+}
 $("#tkclip").onclick = () => document.getElementById("menu") ? closeMenu() : cvClip();
 $("#tkat").onclick = () => openTo();
 $("#tkAgentAdd").onclick = () => openTo();
@@ -12109,7 +12313,7 @@ $("#tkProj").onclick = () => {
       }
     }
     if(groups.size) m.appendChild(Object.assign(document.createElement("div"), {className: "sep"}));
-    menuItem(m, "New task…", "a folder, an agent, a model and what it should do", () => { tkList(false); openNewTask(TK.cur && TK.cur.cwd); });
+    menuItem(m, "New task with a brief…", "a folder, an agent, a model and what it should do", () => { tkList(false); openNewTask(TK.cur && TK.cur.cwd); });
     menuItem(m, "All chats and projects", "Claude Code chats, in the " + (savedLayout() === "panes" ? "All panes" : "Workspace") + " layout", () => setLayout(savedLayout()));
   }, "Tasks by project");
 };
@@ -12117,7 +12321,7 @@ $("#tkWsMore").onclick = () => {
   if(document.getElementById("menu")) return closeMenu();
   const t = TK.cur, s = t && tkSession(t);
   openMenu($("#tkWsMore"), m => {
-    menuItem(m, "New task…", "", () => { tkList(false); openNewTask(); });
+    menuItem(m, "New task with a brief…", "", () => { tkList(false); openNewTask(); });
     if(s) for(const to of tkOthers(s.provider)) menuItem(m, `Hand over to ${tkName(to)}…`, "a new linked session with this task's context", () => openHandoff(to));
     if(t) menuItem(m, "Archive this task", "", async () => {
       await api("/api/tasks", {id: t.id, archived: true}); TK.cur = null; tkLeavePane(); loadTasks(); });
@@ -12142,26 +12346,19 @@ document.addEventListener("keydown", e => {
   }
 });
 // the Activity screen (another block) shows this sidebar too: whether it is on screen now
-function taskSidebarShown(){ return state.layout === "task" && getComputedStyle($("#tklist")).display !== "none"; }
 /* ==== end design · conversation (JS) ==== */
 
 /* ==== design · review (JS) ==== */
 /* The Code review screen (setScreen("review")): #gd moves into #scr-review beside the task's condensed
    conversation (>= 1200 px), a drawer over the conversation below. Line comments are kept per task
    (/api/task/comments: threads, replies, resolved), your verdict goes into the thread (/api/task/verdict). */
-const gdSvg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const GD_IC = {
-  file: gdSvg('<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v5h5"/>'), check: gdSvg('<path d="m5 12 4 4L19 6"/>'),
-  x: gdSvg('<path d="m6 6 12 12M18 6 6 18"/>'), code: gdSvg('<path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/>'),
-  comment: gdSvg('<path d="M20 15a3 3 0 0 1-3 3H9l-5 3V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z"/>'),
-  arrow: gdSvg('<path d="M5 12h14M13 6l6 6-6 6"/>'), info: gdSvg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
+  file: cvSvg('<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v5h5"/>'), check: cvSvg('<path d="m5 12 4 4L19 6"/>'),
+  x: cvSvg('<path d="m6 6 12 12M18 6 6 18"/>'), code: cvSvg('<path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/>'),
+  comment: cvSvg('<path d="M20 15a3 3 0 0 1-3 3H9l-5 3V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z"/>'),
+  arrow: cvSvg('<path d="M5 12h14M13 6l6 6-6 6"/>'), info: cvSvg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
 };
 const gdWho = by => !by || by === "you" ? "You" : tkName(by, true);
-function gdAv(by){
-  const mark = {claude: "Cl", codex: "Cx", opencode: "Oc", pi: "Pi"}[by];
-  const me = (($("#btnMe").firstChild || {}).textContent || "").trim().slice(0, 1) || "Y";
-  return `<span class="av sm av-${mark ? by : "you"}" aria-hidden="true">${mark || esc(me)}</span>`;
-}
 const gdText = t => esc(t || "").replace(/`([^`\n]+)`/g, "<code>$1</code>");
 const gdRev = () => (GD.data && GD.data.revision) || "";      // a working tree or a plain folder: no commit, ""
 const gdRevName = () => gdRev() ? "revision " + gdRev().slice(0, 7) : GD.data && GD.data.snapshot ? "the changes since the task started" : "these changes";
@@ -12205,7 +12402,7 @@ function gdRedraw(){
 function gdThread(r){
   const reps = GD.cdoc.comments.filter(c => c.parent === r.id), q = GD.comments.findIndex(c => c.id === r.id);
   const done = r.status === "resolved", sha = x => `<code>${esc(x.slice(0, 7))}</code>`;
-  const one = (c, root) => `<div class="comment-author">${gdAv(c.by)}<b>${esc(gdWho(c.by))}</b><span>${root ? "commented" : "replied"} · ${esc(agoText(c.ts))}${c.rev ? " on " + sha(c.rev) : ""}</span>`
+  const one = (c, root) => `<div class="comment-author">${cvAv(c.by, true)}<b>${esc(gdWho(c.by))}</b><span>${root ? "commented" : "replied"} · ${esc(agoText(c.ts))}${c.rev ? " on " + sha(c.rev) : ""}</span>`
     + (root && q >= 0 ? `<span class="gdq">not sent yet</span><button class="btn-quiet" data-del="${q}" aria-label="Do not send this comment">Don't send</button>` : "")
     + `</div><p>${gdText(c.text)}</p>`;
   const by = r.resolved ? r.resolved.by : "you";
@@ -12287,7 +12484,7 @@ function gdChat(){
   if(!t){ box.innerHTML = `<p class="rvnone">Not a task: the changes in ${esc(GD.cwd || "")}. Comments go to a Claude terminal in this folder with Send to Claude.</p>`; return; }
   const rows = [], sha = x => `<code>${esc((x || "").slice(0, 7))}</code>`;
   const time = ts => ts ? `<time>${esc(new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}</time>` : "";
-  const msg = (who, text, ts) => rows.push(`<div class="rvmsg">${gdAv(who)}<div><div class="rvwho"><b>${esc(gdWho(who))}</b>${time(ts)}</div><p>${esc(text || "")}</p></div></div>`);
+  const msg = (who, text, ts) => rows.push(`<div class="rvmsg">${cvAv(who, true)}<div><div class="rvwho"><b>${esc(gdWho(who))}</b>${time(ts)}</div><p>${esc(text || "")}</p></div></div>`);
   const row = (ic, html) => rows.push(`<div class="coordination">${ic}<span>${html}</span></div>`);
   if(tkThreadOn()){
     const E = THR.th.entries, replied = new Set(E.filter(e => e.kind === "reply").map(e => e.run));
@@ -12401,7 +12598,7 @@ function rvLeave(){
   SCREEN = "conversation"; lsSet("ember-screen", SCREEN);
   document.body.classList.replace("scr-review", "scr-conversation");
   if(back && state.layout === "task") setLayout(back);      // a folder reviewed from the Workspace or All panes
-  railMark();
+  areaMark();
 }
 document.addEventListener("ember:screen", e => {
   const {name, prev, opts} = e.detail, gd = $("#gd");
@@ -12444,7 +12641,7 @@ new MutationObserver(() => {
   }, 150);
 }).observe($("#tkconv"), {childList: true, subtree: true, characterData: true});
 // a reload never lands on an empty review screen: it opens on the conversation
-if(SCREEN === "review"){ SCREEN = "conversation"; lsSet("ember-screen", SCREEN); document.body.classList.replace("scr-review", "scr-conversation"); railMark(); }
+if(SCREEN === "review"){ SCREEN = "conversation"; lsSet("ember-screen", SCREEN); document.body.classList.replace("scr-review", "scr-conversation"); areaMark(); }
 /* ==== end design · review (JS) ==== */
 
 /* ==== design · output (JS) ==== */
@@ -12578,7 +12775,7 @@ async function orOthers(){
   $("#orOthers").innerHTML = files.length ? `<div class="strip-label"><span>Other outputs</span></div>` + files.map(f =>
     `<button class="or-other" data-path="${esc(f.path)}" title="${esc(f.path)}"><b>${esc(f.name)}</b><span>${esc(fmtDate(f.mtime))}</span></button>`).join("") : "";
 }
-// the screen with no file open (the rail, or a reload on this screen)
+// the screen with no file open (its tab, or a reload on this screen)
 async function orEmpty(){
   const box = $("#orEmpty");
   box.hidden = false;
@@ -12937,7 +13134,7 @@ if(SCREEN === "output") orEmpty();
 (() => {
 const AC = {sel: null, open: new Set(), f: {q: "", agent: "", kind: ""}, th: undefined, task: undefined,
             listH: null, detH: null, detSel: null, narrowOpen: false, built: false};
-const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const svg = cvSvg;
 const IC = {
   search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>'),
   code: svg('<path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/>'),
@@ -12959,12 +13156,7 @@ const KINDS = [["", "All kinds"], ["runs", "Runs"], ["checks", "Checks"], ["comm
 const ST = {done: ["done", "Completed"], running: ["working", "Running"], failed: ["failed", "Failed"],
             stopped: ["waiting", "Stopped"], asking: ["needs", "Needs you"], lost: ["waiting", "No reply recorded"]};
 const stat = s => { const [c, t] = ST[s] || ["", s || ""]; return `<span class="stat ${c}">${esc(t)}</span>`; };
-// the same marks as the conversation's avatars: Cl Cx Oc Pi, and you: the rail's letter
-function av(a, sm){
-  const mark = {claude: "Cl", codex: "Cx", opencode: "Oc", pi: "Pi"}[a];
-  const me = (($("#btnMe").firstChild || {}).textContent || "").trim().slice(0, 1) || "Y";
-  return `<span class="av${sm ? " sm" : ""} av-${mark ? a : "you"}" aria-hidden="true">${mark || esc(me)}</span>`;
-}
+const av = cvAv;                   // the conversation's avatars
 const who = a => a === "you" || !a ? "You" : tkName(a);
 const dur = s => s == null || !isFinite(s) ? "" : s < 10 ? Math.max(0, s).toFixed(1) + "s" : s < 60 ? Math.floor(s) + "s"
   : s < 3600 ? Math.floor(s / 60) + "m " + String(Math.floor(s % 60)).padStart(2, "0") + "s"
@@ -13036,9 +13228,9 @@ function acEvents(){
       const going = all.some(y => ["running", "asking"].includes(y.st));
       const ends = all.map(y => (reps[y.run] || {}).ts).filter(Boolean);
       const elapsed = going ? Date.now() / 1000 - e.ts : ends.length ? Math.max(...ends) - e.ts : null;
-      out.push({...x, id: "c-" + e.council, type: "council", mem, chair, st: going ? "running" : chair ? chair.st : mem.length ? "running" : "lost",
+      out.push({...x, id: "c-" + e.council, type: "council", mem, chair, st: going ? "running" : chair ? chair.st : mem.length && !e.chair ? "done" : mem.length ? "running" : "lost",
         agents: mem.map(y => y.e.agent), kinds: new Set(["runs"]), elapsed, icon: "grid",
-        title: "Council: " + (line1(e.question) || "a question"),
+        title: (e.mode === "edit" && !e.chair ? "In parallel: " : "Council: ") + (line1(e.question) || "a question"),
         sub: `${mem.length} members${e.chair ? " · chair " + tkName(e.chair.agent) : ""}${elapsed != null ? " · " + dur(elapsed) : ""}`});
     } else if(e.kind === "handoff"){
       out.push({...x, type: "handoff", agents: [e.from], kinds: new Set(["verdicts"]), icon: "arrow", run: e.run, rev: e.revision || "",
@@ -13148,8 +13340,8 @@ function acBuild(){
     if(!c) return;
     if(c.checked && THR.pick.size >= 3){ c.checked = false; toast("Compare takes 2 or 3 runs.", {kind: "warn"}); return; }
     c.checked ? THR.pick.add(c.dataset.acpick) : THR.pick.delete(c.dataset.acpick);
-    if(typeof renderThread === "function" && THR.th) renderThread();
-    if(typeof renderTaskHead === "function") renderTaskHead();
+    if(THR.th) renderThread();
+    renderTaskHead();
     acRender();
   });
   // a tool call's open/closed state survives the live re-render
@@ -13440,10 +13632,11 @@ function acRender(){
     || (det.contains(document.activeElement) && !document.activeElement.dataset.jump));
   AC.stale = detH !== AC.detH && busy;
   if(detH !== AC.detH && !busy){
-    const sc = det.querySelector(".detail-scroll"), top = sc && AC.detSel === AC.sel ? sc.scrollTop : 0;
     const had = det.contains(document.activeElement) && document.activeElement.dataset.jump;
-    det.innerHTML = detH; AC.detH = detH; AC.detSel = AC.sel;
-    const sc2 = det.querySelector(".detail-scroll"); if(sc2) sc2.scrollTop = top;
+    const swap = () => { det.innerHTML = detH; AC.detH = detH; };
+    if(AC.detSel === AC.sel) keepInnerScroll(det, swap);   // the same run updating: every box stays where it was
+    else swap();                                           // another run: from its top
+    AC.detSel = AC.sel;
     if(had){ const b = det.querySelector(`[data-jump="${had}"]`); if(b) b.focus({preventScroll: true}); }
   }
   lay.classList.toggle("open", AC.narrowOpen && !!v);
@@ -13514,8 +13707,7 @@ const ic = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n] || P.file}</
 const kindIcon = k => P[k] ? k : "file";
 const hm = ts => ts ? new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
 const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
-const AVC = {codex: "av-codex", claude: "av-claude", opencode: "av-opencode", pi: "av-pi", you: "av-you", ember: "av-ember"};
-// the same marks as the conversation (Cl, Cx, Oc, Pi; you: the rail's letter)
+// the same marks as the conversation (Cl, Cx, Oc, Pi; you: YOU_INITIAL)
 const avatar = a => a === "ember" ? `<span class="av sm av-ember" aria-hidden="true">E</span>` : cvAv(a === "you" ? "" : a, true);
 
 /* ---------- where: the open task's folder, else the selected project ---------- */
@@ -13529,7 +13721,7 @@ function context(){
 const scopeOf = v => v === "task" ? "task" : "project";
 // graphify's own graph.html for this folder's project (Home lists it as p.graph), or ""
 function gfyProject(){
-  const p = GX.cwd && state.projects.find(x => (normPath(GX.cwd) + "/").startsWith(normPath(x.path) + "/"));
+  const p = GX.cwd && projectForCwd(state.projects, GX.cwd);
   return p && p.graph ? p : null;
 }
 const cur = () => { const d = GX.data[scopeOf(GX.view)]; return d && d.g; };
@@ -13866,7 +14058,7 @@ function renderAll(){
 function renderTop(){
   if(!GX.built) return;
   const c = context(), g = cur(), sc = scopeOf(GX.view);
-  const p = state.projects.find(x => GX.cwd && (normPath(GX.cwd) + "/").startsWith(normPath(x.path) + "/"));
+  const p = GX.cwd && projectForCwd(state.projects, GX.cwd);
   const where = !GX.cwd ? "No folder" : p && normPath(p.path) !== normPath(GX.cwd)
     ? baseName(p.path) + " / " + GX.cwd.slice(p.path.length).replace(/^[\\/]+/, "") : baseName(GX.cwd);
   const d = GX.data[sc];
@@ -14159,7 +14351,7 @@ async function sendToTask(text){
 function mention(){
   const to = tkTo();
   if(to.kind === "council") return "@council ";
-  if(to.kind === "loop") return "";
+  if(to.kind === "loop" || to.kind === "parallel") return "";
   let a = to.targets[0] || {agent: "claude"};
   if(!tkThreadOn() && !TK.toSet){ const s = tkSession(TK.cur); if(s && TK_NAMES[s.provider]) a = {agent: s.provider, model: ""}; }
   return "@" + a.agent + (a.model && a.model !== chatModel(a.agent) ? ":" + a.model : "") + " ";
@@ -14333,7 +14525,6 @@ return {get state(){ return GX; }, show, visible, layout, select, setView, sendT
 /* ==== end design · graph (JS) ==== */
 poll(() => { if(state.layout === "home") loadHome(); }, 30000);
 
-$("#colL").classList.toggle("termnone", !TM.terms.size);
 // a deep link opens its conversation; otherwise Home, unless a session is live (startup below)
 setLayout(/[#&]p=/.test(location.hash) ? state.layout : "home");
 
@@ -14376,28 +14567,23 @@ function setArea(a){
   if(a === "history"){       // History's right column is Context and Memory: the old inspector starts closed
     setLayout("workspace"); setRight(false);
     if(VIEW && VIEW.s) renderCtxPanel(VIEW);
-    return;
-  }
-  if(!$("#area-" + a)){                                   // until the area's section exists: its old home
-    if(a === "ledger"){ setLayout("workspace"); inspTab("usage"); }
-    else $("#btnMe").onclick({currentTarget: $('#areatabs [data-area="setup"]')});
+    refreshHistory();
     return;
   }
   setLayout(a);
-  if(a === "ledger" && typeof showLedger === "function") showLedger();
-  if(a === "setup" && typeof showSetup === "function") showSetup();
+  if(a === "ledger") showLedger();
+  if(a === "setup") showSetup();
 }
 function areaMark(){
   needsMove(state.layout === "home");
-  const a = ({home: "desk", task: "tasks", workspace: "history"})[state.layout] || state.layout;   // runs before the end of the script (railMark at load)
+  const a = ({home: "desk", task: "tasks", workspace: "history"})[state.layout] || state.layout;   // runs before the end of the script (areaMark at load)
   document.querySelectorAll("#areatabs [data-area]").forEach(b =>
     b.setAttribute("aria-current", b.dataset.area === a ? "page" : "false"));
   document.querySelectorAll("#tasktabs [data-screen]").forEach(b => {
-    if(b.dataset.screen === "files") b.hidden = !$("#scr-files");
     const on = state.layout === "task" && (b.dataset.screen === SCREEN || (b.dataset.screen === "review" && SCREEN === "output"));
     b.setAttribute("aria-current", on ? "page" : "false");
   });
-  for(const x of ["ledger", "setup"]){ const sec = $("#area-" + x); if(sec) sec.hidden = state.layout !== x; }
+  for(const x of ["ledger", "setup"]) $("#area-" + x).hidden = state.layout !== x;
 }
 document.querySelectorAll("#areatabs [data-area]").forEach(b => b.onclick = () => setArea(b.dataset.area));
 document.querySelectorAll("#tasktabs [data-screen]").forEach(b => b.onclick = () => setScreen(b.dataset.screen));
@@ -14421,7 +14607,7 @@ function renderWait(){
 }
 /* The "needs you" box (#needs, wired once in the sidebar) sits in the Desk's docket while the Desk
    shows, and goes back to the History sidebar otherwise: one element, one set of handlers. */
-var NEEDS_HOME = null;   // var: areaMark (via railMark) runs before the end of the script
+var NEEDS_HOME = null;   // var: areaMark runs before the end of the script
 function needsMove(toDesk){
   const n = $("#needs") || (NEEDS_HOME && NEEDS_HOME.el);
   if(!n) return;
@@ -14465,7 +14651,7 @@ document.addEventListener("keydown", e => {
   const d = /^Digit([1-5])$/.exec(e.code);
   if(e.altKey && !e.shiftKey && d){
     const scr = TASK_TABS[+d[1] - 1];
-    if(scr !== "files" || $("#scr-files")){ e.preventDefault(); setScreen(scr); }
+    e.preventDefault(); setScreen(scr);
     return;
   }
   if(e.altKey || e.shiftKey) return;
@@ -14582,7 +14768,7 @@ async function lmxPoll(el, j){
   if(j.status === "done"){
     toast(j.name + " is downloaded: pick it in any model list.", {kind: "ok"});
     delete MODELS.codex; delete MODELS.opencode;                    // the pickers list it next time
-    if(typeof teamCat === "function" && TK.cur) teamCat(true);
+    if(TK.cur) teamCat(true);
   } else if(j.status === "failed") toast("Download failed: " + (j.output || "").trim().split(/\n/).pop(), {kind: "err"});
   if(el.isConnected) renderLocalModels(el);
 }
@@ -14619,7 +14805,7 @@ if(!SCREENS.includes("files")) SCREENS.push("files");      // the shell's list o
 const FX = {sub: "files", task: null};
 function fxShown(){ return state.layout === "task" && document.body.classList.contains("scr-files"); }
 function fxCwd(){ return TK.cur ? tkDir(TK.cur) : fsPath || ""; }
-function fxProject(cwd){ return cwd && state.projects.find(x => (normPath(cwd) + "/").startsWith(normPath(x.path) + "/")); }
+function fxProject(cwd){ return cwd && projectForCwd(state.projects, cwd); }      // the nearest (longest) project folder
 // move the pane's explorer and Output folder in (screen shown) or back (screen hidden)
 function fxSync(){
   const fv = $("#filesview"), vv = $("#vizview"), on = fxShown(), cell = $("#cell-viz");
@@ -14904,7 +15090,8 @@ const SETUP_DRAW = {
     renderLocalModels(el.querySelector("#setLocalModels"));   // p6c: server, loaded, downloaded, candidates, each with its fit
   },
   defaults(el){
-    el.innerHTML = spLede(`Used by Start a task, + New chat and a project's + chat, until you change them. Ember checks each value
+    el.innerHTML = spLede(`Used by Start a task, + New chat and a project's + chat, until you change them (a Claude Code chat
+      started from + chat takes the model only). Ember checks each value
       against the agent's own choices; “default” leaves it to the agent. A task Ember starts with a prompt always works in your
       folder and asks before acting.`) + `<div class="sp-host"></div>`;
     el.addEventListener("input", () => setupClaim("defaults"));
@@ -15221,6 +15408,19 @@ function ledgerLimits(u, cx){
     claim.push(`Codex at ${Math.round(w5.used)}%`);
   } else out.push(ldMeter("Codex", "limits", null, cx && cx.idle ? "not yet" : "unavailable",
       cx && cx.idle ? "Codex limits show here once you start a Codex task." : "Codex is not installed here, or reports no usage.", X, null));
+  // every other subscription, from the server's list: one meter per window; an estimate says so
+  for(const sb of lastSubs){
+    const est = sb.source === "estimate", col = est ? "var(--wait)" : X;
+    const why = (est ? "Estimated, not official: " + esc(sb.basis || "computed by Ember") + "." : "Official.") + (sb.reason ? " " + esc(sb.reason) : "");
+    const plans = (sb.plans || []).length ? ` <span class="ld-plans" role="group" aria-label="${esc(sb.name)} plan">Plan: ${sb.plans.map(x =>
+      `<button type="button" class="btn-quiet" data-subplan="${esc(x)}" data-sub="${esc(sb.id)}" aria-pressed="${x === sb.plan}">${esc(x[0].toUpperCase() + x.slice(1))}</button>`).join("")}</span>` : "";
+    if(!sb.windows.length) out.push(ldMeter(sb.name, "limits", null, "nothing to show", why + plans, col, null));
+    sb.windows.forEach((w, i) => out.push(ldMeter(sb.name, w.label, w.used_pct,
+      (w.used_pct != null ? `${est ? "about " : ""}${Math.round(w.used_pct)}%` : `${Math.round(w.used).toLocaleString()} credits`)
+        + (w.resets_at ? `, frees from ${ldClock(w.resets_at)}` : ""), why + (i === sb.windows.length - 1 ? plans : ""), col, null)));
+    const w0 = sb.windows[0];
+    if(w0) claim.push(w0.used_pct != null ? `${sb.name} at about ${Math.round(w0.used_pct)}%` : `${sb.name} used about ${Math.round(w0.used).toLocaleString()} credits in 5 hours`);
+  }
   return {html: out.join(""), claim: claim.join("; ")};
 }
 function ledgerClaim(u){
@@ -15293,7 +15493,13 @@ function showLedger(){
   if(!LD.built){
     LD.built = true;
     sec.querySelector(".ld-range").onclick = ev => { const b = ev.target.closest("[data-days]"); if(b) ledgerHistory(+b.dataset.days); };
-    $("#ldLimits").addEventListener("click", ev => { if(ev.target.closest("[data-addon]")) openAddons("live-limits"); });
+    $("#ldLimits").addEventListener("click", async ev => {
+      if(ev.target.closest("[data-addon]")) return openAddons("live-limits");
+      const b = ev.target.closest("[data-subplan]");             // a subscription's plan (z.ai): sets its limits
+      if(!b) return;
+      try{ await api("/api/state", {[b.dataset.sub + "_plan"]: b.getAttribute("aria-pressed") === "true" ? null : b.dataset.subplan}); refreshUsage(); }
+      catch(e){ toast("Could not save the plan: " + e.message, {kind: "err"}); }
+    });
     $("#ldLimits").addEventListener("keydown", ev => {
       if((ev.key === "Enter" || ev.key === " ") && ev.target.closest("[data-addon]")){ ev.preventDefault(); openAddons("live-limits"); } });
   }

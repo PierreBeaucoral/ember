@@ -59,24 +59,43 @@ def test_a_run_streams_and_finishes(runs, tmp_path):
     assert call["flags"]["--session-id"] == r["session"] and call["flags"]["--model"] == "haiku"
     assert call["flags"]["--output-format"] == "stream-json" and call["flags"]["--verbose"]
     assert "hello there" not in call["argv"]
+    assert call["no_background"] == "1"                   # a sub-agent must answer before the run ends
 
 
-def test_read_and_edit_modes_pass_their_tools(runs, tmp_path):
+def test_read_and_edit_modes_pass_their_tools(runs, tmp_path, monkeypatch):
+    monkeypatch.setattr(cc, "SANDBOX", False)             # Windows, or Linux without bubblewrap: no shell to read
     a = runs.start(str(tmp_path), "one")
     wait_for(runs, "claude/done", a["id"])
     b = runs.start(str(tmp_path), "two", mode="edit")
     wait_for(runs, "claude/done", b["id"])
     read, edit = (c["flags"] for c in ran(tmp_path))
-    assert read["--allowedTools"] == ["Read", "Grep", "Glob", "LS"]
-    assert read["--tools"] == ["Read,Grep,Glob,LS"]                     # no Bash: no allow rule can widen it
-    assert edit["--allowedTools"] == ["Read", "Grep", "Glob", "LS", "Edit", "Write", "MultiEdit", "Bash"]
-    assert edit["--tools"] == ["Read,Grep,Glob,LS,Edit,Write,MultiEdit,Bash"]   # a shell in edit runs only
+    # skills and sub-agents in both, as in the terminal
+    assert read["--allowedTools"] == ["Read", "Grep", "Glob", "LS", "Skill", "Task", "Agent"]
+    assert read["--tools"] == ["Read,Grep,Glob,LS,Skill,Task,Agent"]    # no Bash: no allow rule, sub-agent or skill widens it
+    assert edit["--allowedTools"] == ["Read", "Grep", "Glob", "LS", "Skill", "Task", "Agent",
+                                      "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebSearch", "WebFetch"]
+    assert "--tools" not in edit                          # every built-in visible; the person's rules allow the rest
     assert "Bash(git push:*)" in edit["--disallowedTools"] and "--disallowedTools" not in read
     for f in (read, edit):                                # never a prompt nobody can answer
         assert f["--permission-mode"] == "dontAsk" and f["--permission-prompts"] == "none"
         assert f["--strict-mcp-config"]                   # none of the person's connectors
     with pytest.raises(ValueError):
         runs.start(str(tmp_path), "x", mode="yolo")
+
+
+def test_a_read_run_gets_a_shell_only_inside_the_sandbox(runs, tmp_path, monkeypatch):
+    monkeypatch.setattr(cc, "SANDBOX", True)              # macOS, or Linux with bubblewrap
+    a = runs.start(str(tmp_path), "one")
+    wait_for(runs, "claude/done", a["id"])
+    b = runs.start(str(tmp_path), "two", mode="edit")
+    wait_for(runs, "claude/done", b["id"])
+    read, edit = (c["flags"] for c in ran(tmp_path))
+    assert read["--tools"] == ["Read,Grep,Glob,LS,Skill,Task,Agent,Bash"]
+    assert "Bash(sudo:*)" in read["--disallowedTools"]    # Ember's denials hold there too
+    box = json.loads(read["--settings"])["sandbox"]
+    assert box["enabled"] and box["failIfUnavailable"] and not box["allowUnsandboxedCommands"]
+    assert box["filesystem"]["denyWrite"] == [str(tmp_path), "~"]    # read-only: its folder and home
+    assert "--settings" not in edit and "Bash" in edit["--allowedTools"]   # an edit run's shell is not boxed
 
 
 def test_system_and_mcp_config_are_passed(runs, tmp_path):
@@ -106,10 +125,24 @@ def test_tools_and_a_refusal_surface_as_events(runs, tmp_path):
     results = [e["params"] for e in ev if e["method"] == "claude/tool_result"]
     assert [(t["id"], t["name"]) for t in tools] == [("toolu_1", "Read"), ("toolu_2", "Bash")]
     assert tools[0]["brief"].endswith("note.txt") and tools[1]["brief"] == "touch made.txt"
-    assert results[0] == {"run": r["id"], "id": "toolu_1", "ok": True, "brief": "1 hello file contents"}
+    assert {k: v for k, v in results[0].items() if k != "text"} == {"run": r["id"], "id": "toolu_1", "ok": True,
+                                                                   "brief": "1 hello file contents"}
+    assert " ".join(results[0]["text"].split()) == "1 hello file contents"   # the output, for the step's detail
+    assert tools[1]["input"]["command"] == "touch made.txt"
     assert results[1]["ok"] is False and "denied" in results[1]["brief"]
     texts = [e for e in ev if e["method"] == "claude/text"]
     assert len(texts) == 1                                # thinking blocks are not text
+
+
+def test_a_sub_agent_shows_its_tools_but_not_its_text(runs, tmp_path):
+    r = runs.start(str(tmp_path), "call a subagent")
+    wait_for(runs, "claude/done", r["id"])
+    ev = [e["params"] for e in runs.events_since(0, run=r["id"])["events"]]
+    tools = [(p["name"], p["sub"]) for p in ev if "sub" in p]
+    assert tools == [("Agent", False), ("Read", True)]    # the dispatch is the lead's; the Read the critic's
+    said = "".join(p.get("text") or "" for p in ev if p is not None and "text" in p and "id" not in p)
+    assert "SUBTEXT" not in said                          # neither its deltas nor its text join the reply
+    assert runs.state(r["id"])["result"] == "echo: call a subagent"
 
 
 def test_verdict_text_reaches_the_result(runs, tmp_path):

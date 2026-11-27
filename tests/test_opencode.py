@@ -60,6 +60,20 @@ def test_the_server_is_password_protected(server):
         urllib.request.urlopen(server.base + "/global/health", timeout=2)
 
 
+def test_history_pages_across_folders(server, tmp_path):
+    alpha, beta = (tmp_path / "Alpha", tmp_path / "Beta")
+    alpha.mkdir()
+    beta.mkdir()
+    first = server.create(str(alpha), title="Older conversation")
+    second = server.create(str(beta), title="Newer conversation")
+    page, cursor = server.history(limit=1)
+    assert [s["id"] for s in page] == [second["id"]]
+    assert cursor is not None
+    page, cursor = server.history(cursor=cursor, limit=1)
+    assert [s["id"] for s in page] == [first["id"]]
+    assert cursor is None
+
+
 def test_a_permission_waits_for_the_person_and_is_answered_by_id(server, tmp_path):
     d = str(tmp_path)
     sid = server.start_session(d, "please run the tests")["id"]

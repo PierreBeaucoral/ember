@@ -242,10 +242,13 @@ class AppServer:
                                                 "threadId": req["threadId"]})
 
     # ---------------------------------------------------------------- the calls Ember makes
-    def threads(self, cwd=None, limit=50, cursor=None):
+    def threads(self, cwd=None, limit=50, cursor=None, *, history=False, archived=False):
         p = {"limit": limit, "cursor": cursor}
         if cwd:
             p["cwd"] = cwd
+        if history:
+            p.update(sortKey="updated_at", archived=archived, modelProviders=[],
+                     sourceKinds=["cli", "vscode", "appServer", "exec", "unknown"])
         return self.request("thread/list", p)
 
     def read(self, thread_id, turns=True):

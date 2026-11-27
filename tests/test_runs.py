@@ -383,3 +383,74 @@ def test_a_follow_up_opencode_message_names_the_chats_last_model(monkeypatch):
             sent.append(model)
     server.opencode_send(Fake(), "s1", "/x", "again", None, None)
     assert sent == ["lmstudio/google/gemma-4-12b"]
+
+
+def test_agents_in_parallel_each_edit_their_own_copy_and_one_is_applied(agents, http_server):
+    repo = agents / "repo"
+    repo.mkdir()
+    git_repo(repo)
+    (repo / "app.py").write_text("x = 2\n")                      # the person's uncommitted change
+    (repo / "notes.txt").write_text("mine\n")                    # and a new, untracked file
+    t = srv.task_put({"cwd": str(repo), "brief": "x"})
+    code, body = fetch(http_server + "/api/council", "POST", TOK, json.dumps({
+        "task": t["id"], "mode": "edit", "chair": None, "question": "@write new.py: y = 1",
+        "members": [{"agent": "codex", "model": "gpt-x"}, {"agent": "codex", "model": "gpt-y"}]}).encode())
+    assert code == 200, body
+    runs = wait_runs(t["id"], 2)
+    cwds = {r["cwd"] for r in runs}
+    assert len(cwds) == 2 and all(srv.Path(c).parent.parts[-2:] == (".claude", "worktrees")
+                                  and srv.Path(c).name.startswith("council-") for c in cwds)
+    for c in cwds:                                               # each started from the folder as it was
+        assert (srv.Path(c) / "app.py").read_text() == "x = 2\n" and (srv.Path(c) / "notes.txt").exists()
+
+    def revs():
+        return [e for e in srv.thread_read(t["id"]) if e["kind"] == "revision"]
+    end = time.time() + 10
+    while len(revs()) < 2 and time.time() < end:                 # the hook runs just after the status
+        time.sleep(0.1)
+    a, b = revs()
+    assert a["files"] == b["files"] == ["new.py"] and not (repo / "new.py").exists()
+    msg = next(e for e in srv.thread_read(t["id"]) if e["kind"] == "message")
+    assert msg["to"] == "parallel"
+    rev = srv.git_revision(str(repo))                            # worktrees never enter the snapshot
+    tree = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev], cwd=repo, capture_output=True, text=True).stdout
+    assert ".claude/worktrees" not in tree and "notes.txt" in tree
+    code, body = fetch(http_server + "/api/worktree/apply", "POST", TOK,
+                       json.dumps({"task": t["id"], "run": a["run"]}).encode())
+    assert code == 200, body
+    assert (repo / "new.py").read_text() == "y = 1" and (repo / "app.py").read_text() == "x = 2\n"
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=repo, capture_output=True, text=True).stdout
+    assert staged == ""                                          # the index is untouched
+    with pytest.raises(ValueError, match="does not apply"):
+        srv.worktree_apply(t["id"], b["run"])                    # new.py exists now: refused, nothing changed
+    assert (repo / "new.py").read_text() == "y = 1"
+    srv.worktree_discard(t["id"], b["run"])
+    assert not srv.Path(b["cwd"]).exists()
+    branches = subprocess.run(["git", "branch", "--list", "ember/*"], cwd=repo, capture_output=True, text=True).stdout
+    assert srv.Path(b["cwd"]).name not in branches and srv.Path(a["cwd"]).name in branches
+    actions = [(e["action"], e["run"]) for e in srv.thread_read(t["id"]) if e["kind"] == "worktree"]
+    assert actions == [("applied", a["run"]), ("discarded", b["run"])]
+    with pytest.raises(ValueError):
+        srv.worktree_apply(t["id"], "nope")
+
+
+def test_agents_in_parallel_refuse_a_plain_folder_before_recording_anything(agents, http_server):
+    plain = agents / "plain"
+    plain.mkdir()
+    t = srv.task_put({"cwd": str(plain), "brief": "x"})
+    code, body = fetch(http_server + "/api/council", "POST", TOK, json.dumps({
+        "task": t["id"], "mode": "edit", "question": "q", "members": [{"agent": "codex"}, {"agent": "opencode"}]}).encode())
+    assert code == 409 and b"Git repository" in body and not srv.thread_read(t["id"])
+
+
+def test_apply_refuses_a_folder_that_is_not_an_ember_worktree(agents):
+    repo = agents / "repo2"
+    repo.mkdir()
+    git_repo(repo)
+    t = srv.task_put({"cwd": str(repo), "brief": "x"})
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    srv.thread_add(t["id"], {"kind": "revision", "council": "abc", "run": "r9", "revision": head, "base": head,
+                             "cwd": str(repo), "files": []})          # a forged entry pointing at the main folder
+    with pytest.raises(ValueError, match="not a worktree Ember made"):
+        srv.worktree_discard(t["id"], "r9")
+    assert repo.exists()

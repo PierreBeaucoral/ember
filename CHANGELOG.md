@@ -1,5 +1,87 @@
 # Changelog
 
+## Unreleased
+
+- **Claude Code in the chat works as in the terminal: your skills and sub-agents.** Every Claude Code run
+  Ember starts (the task chat, a council, a chair, a reviewer) can load your skills (`/review`, `/write`…)
+  and dispatch your agents (writer-critic, coder, explorer…); typing `/review note.md` in the chat starts
+  the skill. An editing run sees every built-in tool and may search and fetch the web (the librarian's
+  tools); Ember still refuses `git push`, `rm -rf`, `sudo` and `git reset --hard`, in sub-agents too. A
+  read-only run stays read-only and offline, sub-agents and skills included: checked live, a `coder`
+  sub-agent and a skill that grants Bash created nothing. Sub-agents answer before the run ends, even when
+  asked to work in the background. A sub-agent's tool calls show under "Used N tools" as "sub-agent · …";
+  its own words stay out of the reply. Skills you marked `disable-model-invocation` (`deepread`,
+  `new-project`) start only from the terminal. Each run's first request now carries your skills and agents
+  (about 38k tokens, mostly cached, against about 13k). Your connectors (Gmail, Drive, Notion…) still do
+  not load in these runs.
+
+- **Read-only runs have a shell, a read-only one.** A council member, a chair, a reviewer or an agent's
+  read-only helper can run commands (`graphify query`, `git log`, `Rscript -e` that only reads…) inside
+  Claude Code's OS sandbox: writing in the task's folder or your home fails with "Operation not
+  permitted", and the sandbox cannot be turned off from inside. Checked live in a real project: graphify
+  answered, `touch` was refused. macOS, and Linux with `bubblewrap` and `socat`; on Windows read-only
+  runs keep no shell.
+
+- **A council names each member's model** in its To: label, so a local model (slow on a long brief) shows.
+
+- **A long prompt or answer stays where you scrolled.** In a council, the member's prompt, its answer
+  and Agent activity's exact prompt jumped back to their top at every update while a member ran.
+
+- **Agents in parallel.** In the chat's **To:**, choose **In parallel (Git)**: 2–4 agents (or two models of
+  one, `@codex:a @codex:b`) work at once on the same brief, each in its own Git worktree that starts from the
+  folder as it is now, uncommitted and new files included. Each one's change shows as a revision you open,
+  then **Apply to folder** (only when it applies cleanly; working tree only, your index and other changes
+  untouched) or **Discard** (worktree and branch deleted). A plain folder is refused. Editing councils now
+  start from the folder as it is too, and their worktrees no longer run the repository's hooks.
+
+- **z.ai in the Ledger, estimated.** Below Claude Code and Codex, the Ledger shows z.ai's GLM Coding Plan:
+  credits used in the last 5 hours and 7 days, computed from the tokens OpenCode stores (read-only) with z.ai's
+  published rates and its half rate off-peak, and labelled "Estimated, not official". Pick Lite, Pro or Max
+  to see a share of the plan's limits. An OpenCode task on z.ai moves the status-bar meter to z.ai.
+  New `GET /api/subscriptions`: a later subscription is one source function and one table line.
+
+- **Open each tool call under "Used N tools".** A command shows what ran and its output, a search its
+  query and results, an edit or a write its diff; a file it names opens in the Files viewer. Works live and
+  after the run, for Claude Code, Codex and OpenCode. Ember keeps up to 8,000 characters a step and
+  24,000 a run; a read keeps its path only.
+
+- **Drop files on the chat box.** Each dropped file is copied into `.ember-attachments/` in the task's
+  folder (never overwritten; the folder is added to `.git/info/exclude`) and attached as a path the agent
+  reads, as the paperclip does. Up to 20 MB a file; secret-looking names are refused. Images go as a path
+  too: no agent Ember drives takes image bytes directly.
+
+- **A project's + chat with Claude Code opens the in-app chat**, as Codex and OpenCode do, with the
+  model picked in its menu. **+ claude** and ⌘K "New claude terminal" still open a terminal.
+
+- **History includes local chats across agents.** Ember groups Claude Code, Codex and OpenCode
+  conversations by project, including folders with only Codex or OpenCode sessions. Model labels
+  identify z.ai where available. Open a local chat to read it, then select **Continue chat** to
+  send in the same session. Linked task conversations stay together after a handoff.
+
+- **Start a project chat from Tasks.** Choose a project in **In** and an agent in **To**.
+  The first message creates the task, and Ember remembers the project. The task list opens
+  with **Show tasks**, and its **⋯** menu has **New task with a brief…** for custom folders and worktrees.
+
+- **Smaller code, same app** (audit: quality_reports/2026-11-27_simplify-audit-code-simplifier.md).
+  The hidden old shell is gone: the icon rail, the Layout menu, Home's nav, the top-bar crumb and
+  the terminal-fold leftovers. Also removed: 38 dead CSS rules, 81 overridden declarations and
+  duplicate helpers. Duplicate CSS selectors are down from 86 to 66, and the cap test now holds 66.
+  index.html is 15,606 lines, down from 15,802. A computed-style diff across 144 states, themes and
+  widths shows no visual change.
+- Fixes:
+  - ⌘K's terminal item read a class that no longer existed, so it always said "Hide the terminal".
+  - ⌘⇧M, or ⌘K's Maximize, pressed with focus in the console terminal hid History's conversation column.
+  - Arrow keys at the end of the Files, Output-drawer and Map tabs left focus and selection on different tabs.
+  - Nested projects resolved to the parent project in Files and Map.
+- Removed server routes no client called: `/api/codex/thread` and `/api/opencode/sessions`.
+  `project_graph.graph_for_files` is also gone.
+- Tests:
+  - CI runs all 14 unit-test files (it ran 4).
+  - The browser suite shares one browser per engine. It is down from 282 runs to 238 and from about
+    650 s to about 380 s, with every assertion kept.
+  - `restart()` keeps the fake `lms` and `opencode`.
+  - The local-models fixture no longer leaks into the OpenCode tests.
+
 ## 2.0.0 (2026-11-27): the editor's desk
 
 - **The editor's desk redesign** (plan: quality_reports/plans/2026-11-27_editors-desk-implementation.md; mockup:

@@ -197,7 +197,7 @@ class Server:
         self._stop()
 
     # ---------------------------------------------------------------- http
-    def call(self, method, path, body=None, directory=None, query=None, timeout=30):
+    def call(self, method, path, body=None, directory=None, query=None, timeout=30, *, header=None):
         if not self.base:
             raise Error("OpenCode is not running")
         q = dict(query or {})
@@ -210,12 +210,14 @@ class Server:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = r.read()
+                next_value = r.headers.get(header) if header else None
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
             raise Error(f"OpenCode {method} {path}: {e.code} {detail}") from None
         except (urllib.error.URLError, OSError) as e:
             raise Error(f"OpenCode {method} {path}: {e}") from None
-        return json.loads(raw) if raw else None
+        result = json.loads(raw) if raw else None
+        return (result, next_value) if header else result
 
     def api(self, method, path, body=None, directory=None, query=None):
         """call(), starting (or restarting) the child first."""
@@ -365,6 +367,13 @@ class Server:
     def sessions(self, directory, limit=50):
         self.dirs.add(directory)
         return self.api("GET", "/session", directory=directory, query={"roots": "true", "limit": limit})
+
+    def history(self, cursor=None, limit=100):
+        self.start()
+        query = {"roots": "true", "archived": "true", "limit": limit}
+        if cursor is not None:
+            query["cursor"] = int(cursor)
+        return self.call("GET", "/experimental/session", query=query, header="x-next-cursor")
 
     def messages(self, session_id, directory):
         self.dirs.add(directory)

@@ -5,11 +5,13 @@ Covers the JSONL parsing invariants (usage dedup, tool pairing, sidechains,
 compaction), the 5h-block reconstruction, path-safety guards, and the HTTP
 auth/CSRF layer against a live server on an ephemeral port.
 """
+import base64
 import importlib.util
 import json
 import re
 import os
 import socket
+import sqlite3
 import shutil
 import subprocess
 import sys
@@ -3341,19 +3343,20 @@ def test_opencode_endpoints_start_link_approve_and_label_the_model(tasks_home, h
         assert code == 200, body
         sid = json.loads(body)["session"]["id"]
         assert json.loads(body)["task"]["sessions"][0]["provider"] == "opencode"
-        ask = None
-        for _ in range(50):
+        ask, end = None, time.monotonic() + 30     # a deadline, not a count: a poll with events returns at once
+        while not ask and time.monotonic() < end:
             _, body = fetch(http_server + f"/api/opencode/events?since=0&session={sid}&wait=0.2", headers=tok)
             ask = next((e for e in json.loads(body)["events"] if e["method"] == "ember/approval"), None)
-            if ask:
-                break
+            if not ask:
+                time.sleep(0.1)
         assert ask and srv.tasks_view()[0]["attention"] == [{"provider": "opencode", "id": sid, "why": "approval"}]
         code, _ = fetch(http_server + "/api/opencode/approve", "POST", tok,
                         json.dumps({"id": ask["params"]["id"], "decision": "accept"}).encode())
         assert code == 200 and srv.tasks_view()[0]["attention"] == []
-        for _ in range(50):
+        end = time.monotonic() + 30
+        while True:
             msgs = srv.task_messages(None, "opencode", str(tasks_home), sid)
-            if msgs and msgs[-1]["role"] == "agent":
+            if (msgs and msgs[-1]["role"] == "agent") or time.monotonic() > end:
                 break
             time.sleep(0.1)
         assert msgs[-1] == {"role": "agent", "text": "echo: please run the tests",
@@ -3957,3 +3960,127 @@ def test_opencode_models_endpoint_shows_only_downloaded_local_models(tasks_home,
         assert "ollama/qwen2.5:0.5b" in ids and "ollama/qwen-fake" not in ids and "opencode/big-pickle" in ids
     finally:
         srv.OPENCODE.close()
+
+
+# ---------------------------------------------------------------- dropped files
+
+def test_save_upload_copies_into_attachments_safely(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    proj = home / "proj"
+    proj.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    b64 = base64.b64encode(b"hello").decode()
+    p = Path(srv.save_upload(str(proj), "a.txt", b64)["path"])
+    assert p == proj / ".ember-attachments" / "a.txt" and p.read_bytes() == b"hello"
+    # never overwrites; a path in the name stays inside the attachments folder
+    assert Path(srv.save_upload(str(proj), "a.txt", b64)["path"]).name == "a-1.txt"
+    assert Path(srv.save_upload(str(proj), "../../evil.txt", b64)["path"]).parent == proj / ".ember-attachments"
+    assert p.read_bytes() == b"hello"
+    # git status stays clean, and the line is written once
+    assert (proj / ".git" / "info" / "exclude").read_text().count(".ember-attachments/") == 1
+    if os.name != "nt":                                         # Windows: links need a privilege
+        # a link planted in the attachments folder is never followed
+        (proj / ".ember-attachments" / "c.txt").symlink_to(tmp_path / "victim.txt")
+        assert Path(srv.save_upload(str(proj), "c.txt", b64)["path"]).name == "c-1.txt"
+        assert not (tmp_path / "victim.txt").exists()
+    for bad in [(str(tmp_path / "outside"), "a.txt", b64),     # outside home
+                (str(proj), "id_rsa", b64),                    # looks like a secret
+                (str(proj), ".env", b64),                      # a dotfile secret, before its dot goes
+                (str(proj), "b.txt", "not base64!"),
+                (str(proj), "b.txt", ["not", "text"])]:
+        (tmp_path / "outside").mkdir(exist_ok=True)
+        with pytest.raises(ValueError):
+            srv.save_upload(*bad)
+
+
+def test_upload_route_refuses_oversize_before_reading(http_server):
+    code, body = fetch(http_server + "/api/upload", method="POST",
+                       headers={"X-Devtools-Token": "a" * 48, "Content-Type": "application/json",
+                                "Content-Length": str(srv.UPLOAD_MAX * 2)}, body=b"{}")
+    assert code == 413, body
+
+
+# ---------------------------------------------------------------- subscriptions (z.ai estimate)
+
+def _utc8(y, m, d, h):
+    return srv.datetime(y, m, d, h, tzinfo=srv.UTC8).timestamp()
+
+
+def test_zai_credits_by_model_and_peak_hours():
+    peak, off, sat = _utc8(2026, 11, 25, 15), _utc8(2026, 11, 25, 9), _utc8(2026, 11, 28, 15)
+    full = 4.6 + 1.1 + 16
+    assert srv.zai_credits("glm-5.4", 10000, 10000, 10000, peak) == pytest.approx(full)
+    assert srv.zai_credits("GLM-5.4", 10000, 10000, 10000, off) == pytest.approx(full / 2)
+    assert srv.zai_credits("glm-5.4", 10000, 10000, 10000, sat) == pytest.approx(full / 2)   # weekend: off-peak
+    assert srv.zai_credits("glm-5.3", 10000, 0, 10000, peak) == pytest.approx(6.9 + 24)
+    assert srv.zai_credits("glm-5.3-flash", 10000, 10000, 10000, peak) == pytest.approx(1.15 + 0.28 + 4)
+    assert srv.zai_credits("glm-9", 1, 1, 1, peak) is None
+
+
+def test_zai_windows_and_plan():
+    now = _utc8(2026, 11, 25, 16)
+    msgs = [(now - 3600, "glm-5.4", 10000, 0, 0),           # 15:00: peak
+            (now - 6 * 3600, "glm-5.4", 10000, 0, 0),       # 10:00: off-peak, out of the 5 hours
+            (now - 8 * 86400, "glm-5.4", 10000, 0, 0),      # out of the week
+            (now - 60, "glm-x", 10000, 0, 0)]               # no published rate
+    w, unpriced = srv.zai_windows(msgs, now, "lite")
+    assert [x["used"] for x in w] == [4.6, 6.9] and unpriced == 1
+    assert w[0]["used_pct"] == pytest.approx(4.6 / 2000 * 100, abs=0.1) and w[0]["resets_at"] == now - 3600 + 5 * 3600
+    assert w[1]["resets_at"] is None
+    assert srv.zai_windows(msgs, now, None)[0][0]["used_pct"] is None        # no plan, no %
+
+
+def test_zai_messages_reads_only_finished_zai_answers(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert srv.zai_messages(0) is None                                         # no store
+    db = tmp_path / "opencode" / "opencode.db"
+    db.parent.mkdir()
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE message (id text, session_id text, time_created integer, time_updated integer, data text)")
+    rows = [{"role": "assistant", "providerID": "zai-coding-plan", "modelID": "glm-5.4", "time": {"completed": 2000},
+             "tokens": {"input": 5, "output": 6, "reasoning": 1, "cache": {"read": 7}}},
+            {"role": "assistant", "providerID": "zai-coding-plan", "modelID": "glm-5.4", "time": {}},     # running
+            {"role": "assistant", "providerID": "anthropic", "modelID": "x", "time": {"completed": 2000}},
+            {"role": "user", "providerID": "zai-coding-plan", "time": {"completed": 2000}}]
+    for i, d in enumerate(rows):
+        con.execute("INSERT INTO message VALUES (?, 's', 1000, 1000, ?)", (str(i), json.dumps(d)))
+    con.commit()
+    con.close()
+    assert srv.zai_messages(0) == [(2.0, "glm-5.4", 5, 7, 7)]
+
+
+def test_subscriptions_isolate_a_failing_source_and_cache(monkeypatch):
+    calls = []
+
+    def ok():
+        calls.append(1)
+        return {"plan": None, "source": "official", "windows": []}
+
+    def boom():
+        raise RuntimeError("x")
+    monkeypatch.setattr(srv, "SUB_SOURCES", [("a", "A", ok), ("b", "B", boom)])
+    monkeypatch.setattr(srv, "_subs_cache", {})
+    r = srv.subscriptions()
+    srv.subscriptions()
+    assert [x["id"] for x in r] == ["a", "b"] and r[1]["reason"].startswith("could not read") and calls == [1]
+
+
+def test_save_upload_excludes_the_folder_in_a_git_worktree(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    repo = home / "repo"
+    repo.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    for a in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"],
+              ["worktree", "add", "-q", str(repo / "wt")]):
+        subprocess.run(["git", *a], cwd=repo, check=True)
+    srv.save_upload(str(repo / "wt"), "a.txt", base64.b64encode(b"x").decode())
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=repo / "wt", capture_output=True, text=True).stdout
+    assert ".ember-attachments" not in status
+
+
+def test_a_finished_runs_live_record_leaves_the_details_to_its_reply():
+    r = {"status": "done", "steps": [{"kind": "Bash", "text": "Bash: ls", "detail": "$ ls\na"}]}
+    assert srv.run_public(r)["steps"] == [{"kind": "Bash", "text": "Bash: ls"}]
+    r["status"] = "running"
+    assert srv.run_public(r)["steps"][0]["detail"] == "$ ls\na"

@@ -5,16 +5,14 @@ progress of a download, and the same advice in the model pickers. Against the fa
 Setup mounts the screen as renderLocalModels($("#setLocalModels")); here it is a test-only box.
 Run: EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_desk_p6c.py"""
 import json
-import os
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from test_browser import ember, page  # noqa: F401,E402 (fixtures)
+from test_browser import SHOTS, ember, page  # noqa: F401,E402 (fixtures; SHOTS: a folder to save screenshots in)
 
 G = 1024 ** 3
-SHOTS = os.environ.get("EMBER_SHOTS")       # a folder: save screenshots of the screen there
 
 MOUNT = """() => {
   let box = document.getElementById('lmbox');

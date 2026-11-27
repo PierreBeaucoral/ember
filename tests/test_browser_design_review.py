@@ -3,40 +3,22 @@ task's condensed conversation (>= 1200 px), a drawer below; line comments kept p
 threads (reply, resolve), your Approve / Request changes in the thread.
 Run: EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_design_review.py"""
 import json
-import subprocess
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from test_browser import ember, page, _new_task  # noqa: F401,E402 (fixtures)
-
-
-def thread_task(page, folder, text):
-    """A Codex thread task in `folder` whose first message is `text` (the fake Codex runs @write lines)."""
-    page.evaluate("setLayout('panes')")
-    page.evaluate("tkDraftChat('codex', %s)" % json.dumps(str(folder)))
-    page.locator("#tktext").fill(text)
-    page.locator("#tktext").press("Enter")
-    page.wait_for_function("() => tkThreadOn() && THR.th.runs.length && THR.th.runs.every(r => r.status !== 'running')",
-                           timeout=20000)
-    page.evaluate("setLayout('task')")
-    page.wait_for_function("() => state.layout === 'task' && TK.cur && !TK.inPane")
+from test_browser import ember, page, _new_task, git, git_repo, thread_task  # noqa: F401,E402 (fixtures)
 
 
 def comments(page):
     return page.evaluate("api('/api/task/comments?task=' + TK.cur.id)")["comments"]
 
 
-def git(repo, *a):
-    return subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
-
-
 def test_the_review_screen_comments_threads_and_verdicts(page, ember):
     repo = ember["home"] / "Repo"
     (repo / "src").mkdir(parents=True)
-    git(repo, "init", "-q"); git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t")
     (repo / "src" / "nav.js").write_text("function onTap(e){\n  closeMenu();\n}\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "base")
+    git_repo(repo)
     thread_task(page, repo, "Fix the menu\n@write src/nav.js: function onTap(e){\\n  e.stopPropagation();\\n}\\n")
     page.evaluate("setScreen('review')")
     page.wait_for_function("() => $('#gd').open && $('#gd').classList.contains('docked') && GD.data && GD.data.files.length")
@@ -88,6 +70,8 @@ def test_the_review_screen_comments_threads_and_verdicts(page, ember):
     page.wait_for_function("() => document.activeElement.id === 'tktext'")
     th = page.evaluate("api('/api/thread?task=' + TK.cur.id)")
     assert [e["verdict"] for e in th["entries"] if e["kind"] == "verdict"][-1] == "changes"
+    page.wait_for_function("() => /requested a change/.test($('#tkconv').textContent)", timeout=15000)
+    assert "1 unresolved comment" in page.locator("#tkconv").inner_text()     # the last comment entry's `open`
 
     # Accept revision (desk · p4, the verdict bar): the open thread resolved, then your approval in the thread
     page.evaluate("setScreen('review')")

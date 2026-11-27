@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import project_graph
-from project_graph import build_graph, graph_for_files
+from project_graph import build_graph
 
 
 def write_files(root, files):
@@ -303,10 +303,6 @@ def test_task_scope_includes_neighbours_and_their_test_links(tmp_path):
         ("service.py", "storage.py", "imports"),
         ("tests/test_storage.py", "storage.py", "tests"),
     }
-    subgraph = graph_for_files(tmp_path, ["./service.py"])
-    assert set(nodes(subgraph)) == {"main.py", "service.py", "storage.py"}
-    assert len(edges(subgraph)) == 2
-    assert all(not node["changed"] for node in subgraph["nodes"])
 
 
 @pytest.mark.parametrize("changed", [None, {}])

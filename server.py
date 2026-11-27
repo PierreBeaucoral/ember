@@ -32,6 +32,7 @@ import shlex
 import shutil
 import signal
 import socketserver
+import sqlite3
 import stat
 import subprocess
 import struct
@@ -1403,7 +1404,7 @@ def read_memory(root, slug):
 # reconstruct the current block ccusage-style (new block after a >5h-from-
 # block-start request, start floored to the hour).
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _usage_cache = {}  # path -> (mtime, size, [(epoch, out, model), ...])
 BLOCK_HOURS = 5
@@ -1723,6 +1724,55 @@ def is_sensitive(path):
     if name.endswith(SENSITIVE_SUFFIXES):
         return True
     return any(s in name for s in SENSITIVE_SUBSTRINGS)
+
+
+UPLOAD_MAX = 20 * 1024 * 1024
+ATTACH_DIR = ".ember-attachments"
+
+
+def save_upload(folder, name, b64):
+    """Save a file dropped on the chat under <folder>/.ember-attachments/; return its path.
+
+    The browser never tells where a dropped file lives, so every drop is copied
+    in and attached as a path the agent reads itself (no agent client takes
+    image bytes). Never overwrites: a second "a.txt" becomes "a-1.txt".
+    """
+    if not isinstance(folder, str) or not isinstance(name, str) or not isinstance(b64, str):
+        raise ValueError("dir, name and data must be text")
+    root = safe_home_path(folder)
+    if not root.is_dir():
+        raise ValueError("not a folder")
+    if is_sensitive(Path(name).name):           # before the leading dot goes (.env, .netrc…)
+        raise ValueError("refused: the file name looks like it holds secrets")
+    name = re.sub(r"[^\w.\- ]", "_", Path(name).name).strip().lstrip(".") or "file"
+    if is_sensitive(name):
+        raise ValueError("refused: the file name looks like it holds secrets")
+    data = base64.b64decode(b64, validate=True)
+    if len(data) > UPLOAD_MAX:
+        raise ValueError("file too large (20 MB max)")
+    d = root / ATTACH_DIR
+    if d.is_symlink():
+        raise ValueError("refused: the attachments folder is a link")
+    d.mkdir(exist_ok=True)
+    # kept out of git status (and of Ember's snapshots): the repository's exclude file, worktrees included
+    ex = (git_out(str(root), "rev-parse", "--git-path", "info/exclude") or "").strip()
+    if ex:
+        exclude = Path(ex) if Path(ex).is_absolute() else root / ex
+        if exclude.parent.is_dir():
+            old = exclude.read_text() if exclude.exists() else ""
+            if ATTACH_DIR + "/" not in old.split("\n"):
+                exclude.write_text(old + ("" if not old or old.endswith("\n") else "\n") + ATTACH_DIR + "/\n")
+    stem, suf = Path(name).stem, Path(name).suffix
+    for i in range(1000):                       # O_EXCL: never overwrites, never follows a link, no race
+        dest = d / (name if not i else f"{stem}-{i}{suf}")
+        try:
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o644)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        return {"path": str(dest)}
+    raise ValueError("too many files with that name")
 
 
 # ---------------------------------------------------------------- graph fit
@@ -2584,6 +2634,14 @@ def task_put(body):
         t = next((x for x in tasks if x["id"] == body.get("id")), None) if body.get("id") else None
         if body.get("id") and t is None:
             raise ValueError("no such task")
+        link = body.get("link")
+        if t is None and body.get("reuse_link") and isinstance(link, dict):
+            # Continue from History may be clicked in two tabs. Link the provider
+            # session once, without replacing any existing task or handoff.
+            for existing in tasks:
+                if any(r["provider"] == link.get("provider") and r["id"] == link.get("id")
+                       for r in existing["sessions"]):
+                    return existing
         new = t is None
         if new:
             t = {"id": uuid.uuid4().hex[:12], "created": time.time(), "sessions": []}
@@ -2618,7 +2676,6 @@ def task_put(body):
             t["from_terminal"] = body["from_terminal"]   # runs an agent launched from its terminal
         if make_worktree and new:
             t["worktree"] = task_worktree(t["id"], t["cwd"])
-        link = body.get("link")
         if link:
             if link.get("provider") not in TASK_PROVIDERS or not re.fullmatch(
                     r"[A-Za-z0-9_.:-]{1,128}", str(link.get("id") or "")):
@@ -2685,19 +2742,25 @@ def tasks_view():
         # an agent's editing run waits for the person's Allow (the Desk's docket)
         v["attention"] += [{"provider": r["agent"], "id": r["id"], "why": "allow"}
                            for r in list(RUNS.values()) if r["task"] == t["id"] and r["status"] == "asking"]
-        v["review_ready"] = review_ready(t["id"])
+        try:
+            entries = thread_read(t["id"])
+        except ValueError:
+            entries = []
+        v["thread_chat"] = any(e.get("kind") == "message" for e in entries)
+        v["review_ready"] = review_ready(t["id"], entries)
         v["redrawn"] = redrawn_outputs(t.get("worktree") or t["cwd"])
         out.append(v)
     return out
 
 
-def review_ready(task_id):
+def review_ready(task_id, entries=None):
     """The last verdict of a review loop, when the person has not answered it since (accept or
     changes): the Desk lists it as a decision waiting. None otherwise."""
-    try:
-        entries = thread_read(task_id)
-    except ValueError:
-        return None
+    if entries is None:
+        try:
+            entries = thread_read(task_id)
+        except ValueError:
+            return None
     for e in reversed(entries):
         if e.get("kind") != "verdict":
             continue
@@ -2793,6 +2856,57 @@ def task_messages(root, provider, cwd, sid, limit=40):
     if p is None:
         raise ValueError("unknown agent")
     return p.messages(root, cwd, sid, limit)
+
+
+def local_history(source, cursor=None):
+    """One page of root conversations from a local provider store."""
+    limit = 50
+    if source in ("codex", "codex-archive"):
+        provider = "codex"
+        c = codex()
+        if not c.binary:
+            return {"sessions": [], "next": None}
+        result = c.threads(limit=limit, cursor=cursor, history=True, archived=source == "codex-archive")
+        records, next_cursor = result.get("data", []), result.get("nextCursor")
+    elif source == "opencode":
+        provider = source
+        c = opencode()
+        if not c.binary:
+            return {"sessions": [], "next": None}
+        records, next_cursor = c.history(cursor, limit)
+    else:
+        raise ValueError("unknown history source")
+
+    sessions = []
+    for record in records:
+        sid = record.get("id", "")
+        raw_cwd = record.get("cwd") if provider == "codex" else record.get("directory")
+        if not isinstance(raw_cwd, str) or not Path(raw_cwd).is_absolute():
+            continue
+        if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", sid):
+            continue
+        try:
+            cwd = str(safe_home_path(raw_cwd))
+        except (ValueError, OSError):
+            continue
+        if provider == "codex":
+            title = record.get("name") or record.get("preview")
+            model = record.get("model")
+            updated = record.get("updatedAt") or record.get("createdAt") or 0
+            archived = source == "codex-archive"
+        else:
+            title = record.get("title")
+            model_ref = record.get("model") or {}
+            model_provider = model_ref.get("providerID")
+            model_id = model_ref.get("id") or model_ref.get("modelID")
+            model = f"{model_provider}/{model_id}" if model_provider and model_id else ""
+            times = record.get("time") or {}
+            updated = (times.get("updated") or times.get("created") or 0) / 1000
+            archived = bool(times.get("archived"))
+        sessions.append({"id": sid, "provider": provider, "cwd": cwd,
+                         "title": str(title or "Untitled conversation")[:180],
+                         "model": model or "", "updated": updated, "archived": archived})
+    return {"sessions": sessions, "next": next_cursor}
 
 
 SUBAGENT_LIVE_S = 90                        # a subagent file written this recently counts as running
@@ -3006,7 +3120,10 @@ def run_public(r):
     keys = ("id", "task", "agent", "model", "where", "mode", "by", "council", "role", "status", "started",
             "ended", "result", "error", "live", "steps", "session", "usage", "continues", "cwd", "worktree",
             "revision", "loop")
-    return {k: r.get(k) for k in keys}
+    out = {k: r.get(k) for k in keys}
+    if r.get("status") not in ("running", "asking") and out["steps"]:   # the reply entry has the details
+        out["steps"] = [{k: v for k, v in x.items() if k != "detail"} for x in out["steps"]]
+    return out
 
 
 def mcp_config_for(task_id, cwd, caller):
@@ -3314,6 +3431,65 @@ def run_launch(r):
     runs_bump()
 
 
+# characters kept: one step's detail, all steps of one run.
+# ponytail: details ride in every /api/thread poll (whole thread); a lazy /api/run/step if threads get long
+STEP_DETAIL, RUN_DETAIL = 8_000, 24_000
+
+
+def clip(text, n=STEP_DETAIL):
+    """text cut to n characters, saying how much was left out."""
+    text = text if isinstance(text, str) else ""
+    return text if len(text) <= n else text[:n].rstrip() + f"\n… [{len(text) - n:,} more characters]"
+
+
+def udiff(old, new):
+    """Unified diff body of two strings, without the ---/+++ header (the step names the file)."""
+    return "\n".join(list(difflib.unified_diff(str(old or "").splitlines(), str(new or "").splitlines(),
+                                               lineterm="", n=2))[2:])
+
+
+def give_detail(r, step, text, fmt=""):
+    """Attach a bounded detail to a step while the run's details stay under RUN_DETAIL."""
+    d = clip(text)
+    if d and r.get("_detail", 0) + len(d) <= RUN_DETAIL:
+        r["_detail"] = r.get("_detail", 0) + len(d)
+        step["detail"] = d
+        if fmt:
+            step["fmt"] = fmt
+    return step
+
+
+def tool_detail(tool, inp, out="", diff=""):
+    """(text, fmt) of one tool call, any agent: its diff, else the command or query and its output.
+
+    A read keeps no detail (the path is enough, and a file can be large)."""
+    t, inp = str(tool or "").lower(), inp if isinstance(inp, dict) else {}
+    if diff:
+        return diff, "diff"
+    if t in ("edit", "multiedit", "write", "patch", "apply_patch"):
+        if t == "write":
+            return udiff("", inp.get("content")), "diff"
+        if t == "multiedit":
+            return "\n".join(udiff(x.get("old_string"), x.get("new_string"))
+                             for x in inp.get("edits") or [] if isinstance(x, dict)), "diff"
+        old, new = inp.get("old_string", inp.get("oldString")), inp.get("new_string", inp.get("newString"))
+        return (udiff(old, new), "diff") if old is not None or new is not None else ("", "")
+    if t in ("read", "view", "notebookread", "ls", "list"):
+        return "", ""
+    head = inp.get("command") or inp.get("pattern") or inp.get("query") or inp.get("url") or ""
+    if not head and not out:
+        return "", ""
+    head = ("$ " if head and t in ("bash", "command", "shell") else "") + str(head)
+    return (head + ("\n" + out if out else "")).strip(), ""
+
+
+def step_path(inp):
+    """The file a tool call names, if any (Claude: file_path; OpenCode: filePath)."""
+    inp = inp if isinstance(inp, dict) else {}
+    v = inp.get("file_path") or inp.get("filePath") or inp.get("notebook_path")     # not "path": a search's folder
+    return v if isinstance(v, str) and v else None
+
+
 def run_follow(r):
     """Follow one run to its end: live text and steps for the page, then the reply."""
     try:
@@ -3334,12 +3510,19 @@ def run_follow(r):
                         t1 = e.get("t") or time.time()
                         times = {"ts": began.pop(it.get("id"), t1), "done": t1}
                         if it.get("type") == "commandExecution":
-                            r["steps"].append({"kind": "command", "text": f"ran {it.get('command')}",
-                                               "status": it.get("status"), **times})
+                            out = it.get("aggregatedOutput") or ""
+                            if it.get("exitCode") not in (None, 0):
+                                out += f"\n[exit {it['exitCode']}]"
+                            r["steps"].append(give_detail(r, {"kind": "command", "text": f"ran {it.get('command')}",
+                                                              "status": it.get("status"), **times},
+                                                          f"$ {it.get('command')}\n{out}".strip()))
                         elif it.get("type") == "fileChange":
-                            r["steps"].append({"kind": "files", "text": ", ".join(
-                                x.get("path", "") for x in it.get("changes") or []), "status": it.get("status"),
-                                **times})
+                            ch = [x for x in it.get("changes") or [] if isinstance(x, dict)]
+                            # text stays "a, b": export_runs splits it to list the files
+                            st = {"kind": "files", "text": ", ".join(x.get("path", "") for x in ch),
+                                  "status": it.get("status"), "paths": [x.get("path", "") for x in ch], **times}
+                            r["steps"].append(give_detail(r, st, "\n".join(
+                                f"@@ {x.get('path')} @@\n{x.get('diff')}" for x in ch if x.get("diff")), "diff"))
                     elif e["method"] == "turn/completed" and (p.get("turn") or {}).get("id") in (r.get("turn"), None):
                         turn = p.get("turn") or {}
                         texts = [i.get("text") or "" for i in turn.get("items") or [] if i.get("type") == "agentMessage"]
@@ -3368,10 +3551,16 @@ def run_follow(r):
                         if st.get("status") in ("completed", "error"):
                             # OpenCode times its tools (ms); else when Ember heard of it
                             tm, t1 = st.get("time") or {}, e.get("t") or time.time()
-                            r["steps"].append({"kind": part.get("tool"), "status": st.get("status"),
-                                               "text": f"{part.get('tool')}: {str(st.get('title') or (st.get('input') or {}).get('filePath') or '')[:160]}",
-                                               "ts": tm["start"] / 1000 if isinstance(tm.get("start"), (int, float)) else t1,
-                                               "done": tm["end"] / 1000 if isinstance(tm.get("end"), (int, float)) else t1})
+                            inp, md = st.get("input") or {}, st.get("metadata") or {}
+                            step = {"kind": part.get("tool"), "status": st.get("status"),
+                                    "text": f"{part.get('tool')}: {str(st.get('title') or inp.get('filePath') or '')[:160]}",
+                                    "ts": tm["start"] / 1000 if isinstance(tm.get("start"), (int, float)) else t1,
+                                    "done": tm["end"] / 1000 if isinstance(tm.get("end"), (int, float)) else t1}
+                            if step_path(inp):
+                                step["path"] = step_path(inp)
+                            out = st.get("output") or st.get("error") or md.get("output") or ""
+                            r["steps"].append(give_detail(r, step, *tool_detail(
+                                part.get("tool"), inp, out if isinstance(out, str) else "", md.get("diff") or "")))
                     elif e["method"] == "session.error":
                         err = p.get("error") or {}
                         if err.get("name") != "MessageAbortedError":
@@ -3386,6 +3575,7 @@ def run_follow(r):
                 runs_bump()
         else:
             cr, since = claude_runs(), 0
+            inputs = {}                     # tool id -> its input, for the output that comes later
             while r["status"] == "running":
                 d = cr.events_since(since, run=r["handle"], wait=10)
                 since = d["seq"]
@@ -3398,13 +3588,23 @@ def run_follow(r):
                             r["live"] += ("\n\n" if r["live"] else "") + (p.get("text") or "")
                     elif m == "claude/tool":
                         # ≈: when Ember read the stream event, not when the tool ran
-                        r["steps"].append({"kind": p.get("name"), "text": f"{p.get('name')}: {p.get('brief') or ''}",
-                                           "status": "started", "tool": p.get("id"), "ts": e.get("t") or time.time()})
+                        inp = p.get("input") or {}
+                        step = {"kind": p.get("name"), "text": f"{p.get('name')}: {p.get('brief') or ''}",
+                                **({"sub": True} if p.get("sub") else {}),     # a sub-agent's (under Task/Agent)
+                                "status": "started", "tool": p.get("id"), "ts": e.get("t") or time.time()}
+                        if step_path(inp):
+                            step["path"] = step_path(inp)
+                        inputs[p.get("id")] = inp
+                        d, f = tool_detail(p.get("name"), inp)
+                        r["steps"].append(give_detail(r, step, d, f) if f == "diff" else step)   # an edit's diff is known now
                     elif m == "claude/tool_result":
                         for s in r["steps"]:
                             if s.get("tool") == p.get("id"):
                                 s["status"] = "completed" if p.get("ok") else "error"
                                 s["done"] = e.get("t") or time.time()
+                                if "detail" not in s:       # a command or search: now with its output
+                                    d, f = tool_detail(s.get("kind"), inputs.get(p.get("id")), p.get("text") or "")
+                                    give_detail(r, s, d, f)
                     elif m == "claude/done":
                         r["usage"] = p.get("usage")
                         return run_end(r, "failed" if p.get("is_error") else "done",
@@ -3433,7 +3633,7 @@ def run_end(r, status, result=None, error=None):
         LOG.error("reply of run %s not written\n%s", r["id"], traceback.format_exc())
     finally:
         r.pop("ending", None)
-    for hook in (council_progress, loop_progress, versions_after_run, turns_after_run):
+    for hook in (council_changeset, council_progress, loop_progress, versions_after_run, turns_after_run):
         try:
             hook(r)
         except Exception:
@@ -3759,27 +3959,42 @@ COUNCIL_NOTE = ("You are one of {n} members of a council the person asked for. T
                 "(files, lines, numbers), and say what you are unsure of.")
 
 
-def start_council(task_id, question, members, chair=None, mode="read", by="you"):
+PARALLEL_NOTE = ("You are one of {n} agents given the same brief at the same time, each in its own copy of the "
+                 "project (a Git worktree: this folder). Make the change here; no need to commit, and do not push "
+                 "or switch branches. The person compares the copies and keeps one.")
+
+
+def start_council(task_id, question, members, chair=None, mode="read", by="you", base=None):
     """One question to 2-4 agents/models at once, read-only by default; the chair
     synthesizes when they have all answered. mode "edit": each member in its own
-    Git worktree (an editing council)."""
+    Git worktree, started from the folder as it is now (`base`); with no chair, that
+    is "agents in parallel": each member's change becomes a revision you apply or discard."""
     members = [m for m in members if isinstance(m, dict)][:4]
     if len(members) < 2:
         raise ValueError("a council needs 2 to 4 members")
     t = task_get(task_id)
+    if mode == "edit":
+        base = base or council_base(t)                 # refused before anything is recorded
+    note = (PARALLEL_NOTE if mode == "edit" and not chair else COUNCIL_NOTE).format(n=len(members))
     cid = uuid.uuid4().hex[:10]
     COUNCILS[cid] = {"task": task_id, "question": question, "members": [], "chair": chair, "chair_run": None,
-                     "mode": mode, "size": len(members)}      # size: a fast member may end before the next starts
+                     "mode": mode, "size": len(members), "base": base}   # size: a fast member may end before the next starts
     thread_add(task_id, {"kind": "council", "council": cid, "question": question, "mode": mode,
                          "members": [{"agent": m.get("agent"), "model": m.get("model") or ""} for m in members],
-                         "chair": chair})
+                         "chair": chair, "base": base})
     for i, m in enumerate(members, 1):
+        cwd = None
         try:
-            cwd = council_worktree(t, cid, i) if mode == "edit" else None
+            cwd = council_worktree(t, cid, i, base) if mode == "edit" else None
             r = start_run(task_id, m.get("agent"), question, model=m.get("model") or "", mode=mode, by=by,
-                          council=cid, role="member", context=COUNCIL_NOTE.format(n=len(members)), cwd=cwd)
+                          council=cid, role="member", context=note, cwd=cwd)
             COUNCILS[cid]["members"].append(r["id"])
         except (ValueError, RuntimeError, OSError) as e:      # one member that cannot start: the others go on
+            if cwd:                                            # a worktree no run will use
+                try:
+                    worktree_remove(Path(cwd).parents[2], cwd)
+                except ValueError as x:
+                    LOG.warning("worktree %s left behind: %s", cwd, x)
             COUNCILS[cid]["size"] -= 1
             thread_add(task_id, {"kind": "note", "council": cid,
                                  "text": f"{tkname(m.get('agent'))} could not join the council: {e}"})
@@ -3788,18 +4003,111 @@ def start_council(task_id, question, members, chair=None, mode="read", by="you")
     return {"council": cid, "runs": COUNCILS[cid]["members"]}
 
 
-def council_worktree(t, cid, i):
-    """An editing council member's own copy: a Git worktree on ember/council-<id>-<n>."""
-    base = t.get("worktree") or t["cwd"]
-    if (git_out(base, "rev-parse", "--is-inside-work-tree") or "").strip() != "true":
-        raise ValueError("an editing council needs a Git repository: each member works in its own worktree")
-    top = (git_out(base, "rev-parse", "--show-toplevel") or "").strip()
+def council_base(t):
+    """The folder as it is now (uncommitted and new files included) as a commit: where every
+    editing member's worktree starts. Refused outside a Git repository."""
+    where = t.get("worktree") or t["cwd"]
+    if (git_out(where, "rev-parse", "--is-inside-work-tree") or "").strip() != "true":
+        raise ValueError("agents in parallel need a Git repository (each works in its own worktree): "
+                         "this folder is not one")
+    base = git_revision(where)
+    if not base:
+        raise ValueError("Ember could not record the folder as a Git revision (a repository with no commit yet?)")
+    return base
+
+
+def council_worktree(t, cid, i, base):
+    """An editing member's own copy: a Git worktree on ember/council-<id>-<n> starting from `base`,
+    with the repository's hooks and filters off (as task_worktree)."""
+    top = (git_out(t.get("worktree") or t["cwd"], "rev-parse", "--show-toplevel") or "").strip()
     path = Path(top) / ".claude" / "worktrees" / f"council-{cid}-{i}"
-    r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b",
-                        f"ember/council-{cid}-{i}", str(path)], cwd=top, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([shutil.which("git", path=login_path()) or "git", *GIT_SAFE_CONFIG,
+                        "-c", "core.hooksPath=" + os.devnull, *git_review_filters(top), "-C", top, "worktree", "add",
+                        "-q", "-b", f"ember/council-{cid}-{i}", str(path), base],
+                       capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, **NO_WINDOW)
     if r.returncode:
-        raise ValueError("could not create the worktree: " + (r.stderr or "").strip()[-300:])
-    return str(path)
+        raise ValueError("could not create the worktree: " + (r.stderr.strip().splitlines() or ["git failed"])[-1])
+    return str(path.resolve())
+
+
+def worktree_remove(top, path):
+    """Remove a worktree Ember made, then its branch ember/<name> (the branch: best effort)."""
+    git = [shutil.which("git", path=login_path()) or "git", *GIT_SAFE_CONFIG, "-C", str(top)]
+    kw = dict(capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, **NO_WINDOW)
+    r = subprocess.run(git + ["worktree", "remove", "--force", str(path)], **kw)
+    if r.returncode:
+        raise ValueError("could not remove the worktree: " + (r.stderr.strip().splitlines() or ["git failed"])[-1])
+    subprocess.run(git + ["branch", "-D", "ember/" + Path(path).name], **kw)
+
+
+def council_changeset(r):
+    """An editing member ended: what it changed in its worktree, as an exact revision against the base."""
+    c = COUNCILS.get(r.get("council") or "")
+    if not c or c.get("mode") != "edit" or r.get("role") != "member" or not c.get("base"):
+        return
+    rev = git_revision(r["cwd"])
+    r["revision"] = rev
+    files = [x for x in (git_out(r["cwd"], "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--name-only",
+                                 c["base"], rev) or "").splitlines() if x] if rev else []
+    thread_add(r["task"], {"kind": "revision", "council": r["council"], "run": r["id"], "agent": r["agent"],
+                           "revision": rev, "base": c["base"], "cwd": r["cwd"], "files": files})
+
+
+def worktree_member(task_id, rid):
+    """A member's changeset entry and its worktree, which must be one Ember made for this task:
+    <top>/.claude/worktrees/council-<council>-<n>, listed by `git worktree list`. Paths come from
+    the thread, never from the page."""
+    t = task_get(task_id)
+    e = next((x for x in reversed(thread_read(t["id"])) if x.get("kind") == "revision" and x.get("council")
+              and x.get("run") == rid), None)
+    if not e:
+        raise ValueError("no changeset for that run (still working, or it did not work in its own worktree)")
+    if (RUNS.get(rid) or {}).get("status") in ("running", "asking"):
+        raise ValueError("that agent is still working: wait for it or stop it first")
+    if not all(re.fullmatch(r"[0-9a-f]{40}", str(e.get(k) or "")) for k in ("base", "revision")):
+        raise ValueError("bad revision")
+    top = Path((git_out(t.get("worktree") or t["cwd"], "rev-parse", "--show-toplevel") or "").strip() or "/").resolve()
+    wt = Path(str(e.get("cwd") or "/")).resolve()
+    listed = {Path(ln[9:]).resolve() for ln in (git_out(str(top), "worktree", "list", "--porcelain") or "").splitlines()
+              if ln.startswith("worktree ")}
+    if wt.parent != top / ".claude" / "worktrees" or wt not in listed \
+            or not re.fullmatch(rf"council-{re.escape(str(e['council']))}-\d", wt.name):
+        raise ValueError("that folder is not a worktree Ember made for this task")
+    return t, e, wt, top
+
+
+def worktree_apply(task_id, rid):
+    """Bring one member's change into the task folder: the diff base..revision, applied only when
+    `git apply --check` passes on the folder as it is now. Working tree only (plain `git apply`;
+    --3way would write the index): the index, the stash and the person's other changes are untouched."""
+    t, e, wt, top = worktree_member(task_id, rid)
+    where = t.get("worktree") or t["cwd"]
+    git = [shutil.which("git", path=login_path()) or "git", *GIT_SAFE_CONFIG, "-c", "core.hooksPath=" + os.devnull,
+           *git_review_filters(str(top)), "-C", str(top)]
+    kw = dict(capture_output=True, timeout=120, **NO_WINDOW)
+    d = subprocess.run(git + ["diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color",
+                              "--src-prefix=a/", "--dst-prefix=b/", e["base"], e["revision"], "--"],   # diff.noprefix
+                       stdin=subprocess.DEVNULL, **kw)
+    if d.returncode or not d.stdout.strip():
+        raise ValueError("git diff failed" if d.returncode else "that agent changed nothing: nothing to apply")
+    # ponytail: applied at the repository's top; a task in a subfolder of a repo gets the whole change
+    for check in (True, False):                # all or nothing: git apply rejects the whole patch on any failure
+        r = subprocess.run(git + ["apply", *(["--check"] if check else []), "-"], input=d.stdout, **kw)
+        if r.returncode:
+            msg = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["git apply failed"])[-1]
+            raise ValueError(("it does not apply to the folder as it is now (nothing was changed): " if check
+                              else "git apply failed: ") + msg)
+    thread_add(t["id"], {"kind": "worktree", "action": "applied", "run": rid, "revision": e["revision"],
+                         "files": e.get("files") or [], "cwd": where})
+    return {"ok": True, "files": e.get("files") or []}
+
+
+def worktree_discard(task_id, rid):
+    """Delete one member's worktree and branch (what it changed there is gone unless applied)."""
+    t, e, wt, top = worktree_member(task_id, rid)
+    worktree_remove(top, wt)
+    thread_add(t["id"], {"kind": "worktree", "action": "discarded", "run": rid})
+    return {"ok": True}
 
 
 def council_progress(r):
@@ -3863,7 +4171,8 @@ def git_revision(cwd):
                 return None
             return r.stdout.strip() if r.returncode == 0 else None
 
-        if g("read-tree", head) is None or g("add", "-A") is None:
+        # Ember's own worktrees (.claude/worktrees/) never enter the snapshot as embedded repositories
+        if g("read-tree", head) is None or g("add", "-A", "--", ":/", ":(top,exclude).claude/worktrees") is None:
             return None
         tree = g("write-tree")
         if not tree:
@@ -4286,6 +4595,121 @@ def codex_usage():
          "reached": rl.get("rateLimitReachedType"), "credits": rl.get("credits")}
     _codex_usage.update(t=time.time(), v=v)
     return v
+
+
+# ---------------------------------------------------------------- subscriptions
+# The Ledger's subscriptions besides Claude Code and Codex (those keep /api/usage and
+# /api/codex/usage: the P90 tick and the claim sentence need their richer payloads).
+# A source returns {plan, plans, source: "official"|"estimate", windows, reason?, basis?};
+# each is cached SUB_TTL seconds and a failing one blanks only its own entry.
+# A later subscription = one function + one SUB_SOURCES line; the Ledger draws the list.
+# z.ai GLM Coding Plan (docs.z.ai/devpack/overview.md, read 2026-11-27): credits per 10,000 tokens
+ZAI_RATES = {"glm-5.4": (4.6, 1.1, 16), "glm-5.3": (6.9, 1.7, 24), "glm-5.3-flash": (1.15, 0.28, 4)}   # input, cached, output
+ZAI_LIMITS = {"lite": (2000, 10000), "pro": (12000, 60000), "max": (28000, 140000)}                     # 5-hour, weekly
+UTC8 = timezone(timedelta(hours=8))
+SUB_TTL = 60
+_subs_cache = {}
+
+
+def opencode_db():
+    """OpenCode's own SQLite store (messages with their tokens)."""
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "opencode" / "opencode.db"
+
+
+def zai_credits(model, inp, cached, out, ts):
+    """z.ai credits of one message; half outside Mon–Fri 14:00–18:00 UTC+8. None: a model with no known rate."""
+    r = ZAI_RATES.get(str(model or "").lower())
+    if not r:
+        return None
+    c = (inp * r[0] + cached * r[1] + out * r[2]) / 10000
+    d = datetime.fromtimestamp(ts, UTC8)
+    return c if d.weekday() < 5 and 14 <= d.hour < 18 else c / 2
+
+
+def zai_messages(since):
+    """[(ts, model, input, cached, output + reasoning)] of finished z.ai coding-plan messages since `since`,
+    from OpenCode's store, read-only, one query over every session. None: no store here.
+
+    ASSUMED (check against z.ai's console): tokens.input excludes cached tokens, reasoning bills as output,
+    cache writes are free."""
+    db = opencode_db()
+    if not db.exists():
+        return None
+    # ponytail: LIKE scan of a week of rows; an index on providerID if it ever gets slow
+    con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=2)
+    try:
+        rows = con.execute("SELECT data FROM message WHERE time_created >= ? AND data LIKE ?",
+                           (int(since * 1000), '%zai-coding-plan%')).fetchall()
+    finally:
+        con.close()
+    out = []
+    for (raw,) in rows:
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        t, ms = d.get("tokens") or {}, (d.get("time") or {}).get("completed")
+        if d.get("role") != "assistant" or d.get("providerID") != "zai-coding-plan" or not ms:
+            continue
+        out.append((ms / 1000, d.get("modelID"), t.get("input") or 0, (t.get("cache") or {}).get("read") or 0,
+                    (t.get("output") or 0) + (t.get("reasoning") or 0)))
+    return out
+
+
+def zai_windows(msgs, now, plan):
+    """The 5-hour and weekly windows: credits used, and a % only when the plan is known.
+
+    The 5-hour quota "resets 5 hours after consumption": the oldest message in the window frees
+    first. The weekly reset date is not known to Ember: None. Returns (windows, unpriced messages)."""
+    cr = [(ts, zai_credits(m, i, c, o, ts)) for ts, m, i, c, o in msgs]
+    unpriced = sum(1 for _, v in cr if v is None)
+    cr = [(ts, v) for ts, v in cr if v is not None]
+    lim = ZAI_LIMITS.get(plan)
+    wins = []
+    for k, (label, secs) in enumerate((("5-hour", 5 * 3600), ("weekly", 7 * 86400))):
+        inw = [(ts, v) for ts, v in cr if ts >= now - secs]
+        used = round(sum(v for _, v in inw), 1)
+        wins.append({"label": label, "used": used, "limit": lim[k] if lim else None,
+                     "used_pct": round(used / lim[k] * 100, 1) if lim else None,
+                     "resets_at": min(ts for ts, _ in inw) + 5 * 3600 if inw and k == 0 else None})
+    return wins, unpriced
+
+
+def sub_zai(now=None):
+    """z.ai, estimated from OpenCode's tokens (no z.ai call: that waits for Pierre's go)."""
+    now = now or time.time()
+    msgs = zai_messages(now - 7 * 86400)
+    plan = state_read().get("zai_plan")
+    plan = plan if plan in ZAI_LIMITS else None
+    base = {"plan": plan, "plans": list(ZAI_LIMITS), "source": "estimate",
+            "basis": "credits Ember computed from the tokens OpenCode stored, with z.ai's published rates"}
+    if msgs is None:
+        return {**base, "windows": [], "reason": "OpenCode keeps no store on this computer"}
+    if not msgs:
+        return {**base, "windows": [], "reason": "no z.ai message through OpenCode in the last 7 days"}
+    wins, unpriced = zai_windows(msgs, now, plan)
+    note = [] if plan else ["Pick your plan to see a percentage."]
+    if unpriced:
+        note.append(f"{unpriced} message{'s' if unpriced != 1 else ''} on a model with no published rate not counted.")
+    return {**base, "windows": wins, "reason": " ".join(note) or None}
+
+
+SUB_SOURCES = [("zai", "z.ai", sub_zai)]
+
+
+def subscriptions():
+    out = []
+    for sid, name, fn in SUB_SOURCES:
+        hit = _subs_cache.get(sid)
+        if not hit or time.time() - hit[0] >= SUB_TTL:
+            try:
+                v = fn()
+            except Exception as e:                      # one source failing hides no other
+                LOG.warning("subscription %s: %s", sid, e)
+                v = {"plan": None, "source": "estimate", "windows": [], "reason": f"could not read it ({type(e).__name__})"}
+            hit = _subs_cache[sid] = (time.time(), v)
+        out.append({"id": sid, "name": name, **hit[1]})
+    return out
 
 
 def codex_status():
@@ -7475,6 +7899,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(usage_history(self.root, days))
                 return
 
+            if p == "/api/subscriptions":
+                self._json({"subscriptions": subscriptions()})
+                return
+
             if p == "/api/usage":
                 u = usage_summary(self.root)
                 u["official"] = official_limits()
@@ -7686,6 +8114,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"tasks": tasks_view()})
                 return
 
+            if p == "/api/history":
+                source = qs.get("source", [""])[0]
+                cursor = qs.get("cursor", [""])[0] or None
+                try:
+                    self._json(local_history(source, cursor))
+                except (codex_client.RpcError, OSError, TimeoutError) as e:
+                    LOG.info("Local history unavailable for %s: %s", source, type(e).__name__)
+                    self._err(502, "Local session list unavailable")
+                return
+
             if p == "/api/agents":
                 self._json(agents_status())
                 return
@@ -7722,7 +8160,8 @@ class Handler(BaseHTTPRequestHandler):
                 g = lambda k: qs.get(k, [""])[0]
                 cwd = str(safe_home_path(g("cwd")))
                 try:
-                    self._json({"messages": task_messages(self.root, g("provider"), cwd, g("id"))})
+                    limit = min(4000, max(1, int(g("limit") or 40)))
+                    self._json({"messages": task_messages(self.root, g("provider"), cwd, g("id"), limit)})
                 except (codex_client.RpcError, OSError, TimeoutError) as e:
                     self._err(502, str(e))
                 return
@@ -7909,10 +8348,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._err(401, "missing or bad token — open the dashboard from a login link")
                 return
             n = int(self.headers.get("Content-Length") or 0)
+            if u.path == "/api/upload" and n > UPLOAD_MAX * 4 // 3 + 4096:     # base64 + JSON keys
+                self._err(413, "file too large (20 MB max)")
+                return
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
             p = u.path
 
-            if p == "/api/selftest":          # the page's report for tools/smoke_app.py
+            if p == "/api/upload":            # a file dropped on the chat composer
+                self._json(save_upload(body.get("dir"), body.get("name"), body.get("data")))
+                return
+
+            if p == "/api/selftest":         # the page's report for tools/smoke_app.py
                 (APP_DIR / "selftest.json").write_text(json.dumps(
                     {k: str(v)[:500] for k, v in body.items()} if isinstance(body, dict) else {}))
                 self._json({"ok": True})
@@ -7935,6 +8381,9 @@ class Handler(BaseHTTPRequestHandler):
                     state_write({"updates": body["updates"]})
                 if body.get("open_in") in ("window", "browser"):
                     state_write({"open_in": body["open_in"]})
+                if "zai_plan" in body and (body["zai_plan"] is None or isinstance(body["zai_plan"], str) and body["zai_plan"] in ZAI_LIMITS):
+                    state_write({"zai_plan": body["zai_plan"]})
+                    _subs_cache.pop("zai", None)
                 self._json({"ok": True, "improve": improve_enabled(),
                             "updates": updates_enabled(), "open_in": open_in()})
                 return
@@ -7981,10 +8430,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             if p == "/api/council":
-                thread_add(task_get(body.get("task"))["id"], {"kind": "message", "from": "you",
-                                                             "text": str(body.get("question") or ""), "to": "council"})
-                self._json(start_council(body.get("task"), str(body.get("question") or ""), body.get("members") or [],
-                                         body.get("chair"), mode=body.get("mode") or "read"))
+                t, mode = task_get(body.get("task")), "edit" if body.get("mode") == "edit" else "read"
+                base = council_base(t) if mode == "edit" else None    # a plain folder: refused, nothing recorded
+                thread_add(t["id"], {"kind": "message", "from": "you", "text": str(body.get("question") or ""),
+                                     "to": "parallel" if mode == "edit" and not body.get("chair") else "council"})
+                self._json(start_council(t["id"], str(body.get("question") or ""), body.get("members") or [],
+                                         body.get("chair"), mode=mode, base=base))
+                return
+
+            if p in ("/api/worktree/apply", "/api/worktree/discard"):
+                fn = worktree_apply if p.endswith("apply") else worktree_discard
+                self._json(fn(task_get(body.get("task"))["id"], str(body.get("run") or "")))
                 return
 
             if p == "/api/loop":
@@ -8216,8 +8672,6 @@ class Handler(BaseHTTPRequestHandler):
                 out = {"models": c.models()}
             elif q and p == "/api/codex/threads":
                 out = c.threads(cwd=q("cwd") or None, cursor=q("cursor") or None)
-            elif q and p == "/api/codex/thread":
-                out = c.read(q("id"))
             elif q and p == "/api/codex/events":
                 if not c.alive():
                     c.start()
@@ -8288,8 +8742,6 @@ class Handler(BaseHTTPRequestHandler):
                 if out.get("suggest"):
                     pv = "lmstudio" if out["runtime"] == "lmstudio" else "ollama"
                     out["model_ref"] = pv + "/" + out["model"]      # OpenCode's provider/model
-            elif q and p == "/api/opencode/sessions":
-                out = c.sessions(str(safe_home_path(q("cwd"))))
             elif q and p == "/api/opencode/events":
                 if not c.alive():
                     c.start()

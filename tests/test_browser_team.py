@@ -8,31 +8,12 @@ lines runs up, Pause holds the chair, and an agent's run shows who asked.
 """
 import json
 
-from test_browser import ember, page  # noqa: F401 (fixtures)
-
-
-def open_thread_task(page, folder, first="hello"):
-    page.evaluate("setLayout('panes')")
-    page.evaluate("tkDraftChat('codex', %s)" % json.dumps(str(folder)))
-    page.locator("#tktext").fill(first)
-    page.locator("#tktext").press("Enter")
-    page.wait_for_function("() => tkThreadOn() && /hello/.test($('#tkconv').textContent) && THR.th.runs.every(r => r.status !== 'running')",
-                           timeout=20000)
-
-
-def send(page, text):
-    page.locator("#tktext").fill(text)
-    page.locator("#tktext").press("Enter")
-
-
-def settled(page, n, timeout=25000):
-    page.wait_for_function(f"() => THR.th && THR.th.runs.length >= {n} && THR.th.runs.every(r => r.status !== 'running')",
-                           timeout=timeout)
+from test_browser import ember, page, git, git_repo, mcp_run, send, settled, thread_task  # noqa: F401 (fixtures)
 
 
 def test_mentions_route_one_message_to_several_agents_with_labels(page, ember):
     alpha = ember["home"] / "Alpha"
-    open_thread_task(page, alpha)
+    thread_task(page, alpha, stay_in_panes=True)
     send(page, "@claude @opencode compare the two loops")
     settled(page, 3)
     cards = page.locator("#tkconv .run")
@@ -49,7 +30,7 @@ def test_mentions_route_one_message_to_several_agents_with_labels(page, ember):
 
 
 def test_a_council_answers_side_by_side_and_the_chair_cites_them(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     page.locator("#tkto").click()
     page.wait_for_selector("#tktodlg", state="visible")
     for a in ("claude", "codex"):
@@ -73,7 +54,7 @@ def test_a_council_answers_side_by_side_and_the_chair_cites_them(page, ember):
 
 
 def test_compare_runs_and_send_on(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     send(page, "@claude @opencode name three risks")
     settled(page, 3)
     boxes = page.locator("[data-runpick]")
@@ -95,7 +76,7 @@ def test_compare_runs_and_send_on(page, ember):
 def test_thread_updates_keep_the_reader_in_place_and_activity_open(page, ember):
     """Every run event re-renders the thread: the reader must stay on the same card, even when a card
     above grows (two agents streaming), and an opened Activity must stay open."""
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     send(page, "@claude @opencode name three risks")
     settled(page, 3)
     page.evaluate("TK.gen++")                               # stop the live follow: it would put the server's thread back
@@ -115,7 +96,7 @@ def test_thread_updates_keep_the_reader_in_place_and_activity_open(page, ember):
 
 
 def test_pause_holds_the_chair_and_an_agents_run_says_who_asked(page, ember):
-    open_thread_task(page, ember["home"] / "Alpha")
+    thread_task(page, ember["home"] / "Alpha", stay_in_panes=True)
     page.locator("#tkPause").click()
     page.wait_for_function("() => THR.th.paused && $('#tkPause').textContent === 'Resume'")
     send(page, "@council is this safe?")
@@ -125,27 +106,17 @@ def test_pause_holds_the_chair_and_an_agents_run_says_who_asked(page, ember):
     page.wait_for_function("() => THR.th.runs.some(r => r.role === 'chair')", timeout=10000)
     # an agent launches a run through Ember (ember_mcp.py's endpoint, its own token, from
     # the MCP config Ember wrote for the Codex run started above)
-    import urllib.request
-    cfg = next(ember["home"].rglob("mcp/codex-*.json"))
-    env = json.loads(cfg.read_text())["mcpServers"]["ember"]["env"]
-    req = urllib.request.Request(ember["url"] + "/api/mcp/run", method="POST", data=json.dumps(
-        {"agent": "opencode", "prompt": "check the loop bounds", "task": env["EMBER_TASK"], "caller": "codex", "wait": 15}).encode(),
-        headers={"Content-Type": "application/json", "X-Ember-Run-Token": env["EMBER_RUN_TOKEN"]})
-    out = json.loads(urllib.request.urlopen(req, timeout=30).read())
+    out = mcp_run(ember, agent="opencode", prompt="check the loop bounds", caller="codex", wait=15)
     assert out["status"] == "done"
     page.wait_for_function("() => /asked by Codex/.test($('#tkconv').textContent)", timeout=10000)
 
 
 def test_review_loop_links_the_exact_revision_and_ember_verifies(page, ember):
-    import subprocess
     repo = ember["home"] / "Repo"
     repo.mkdir()
-    for a in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
-        subprocess.run(["git"] + a, cwd=repo, check=True)
     (repo / "app.py").write_text("x = 1\n")
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
-    open_thread_task(page, repo)
+    git_repo(repo)
+    thread_task(page, repo, stay_in_panes=True)
     page.locator("#tkto").click()
     page.wait_for_selector("#tktodlg", state="visible")
     for a in ("codex", "opencode"):
@@ -161,9 +132,39 @@ def test_review_loop_links_the_exact_revision_and_ember_verifies(page, ember):
     except Exception:
         raise AssertionError(json.dumps(page.evaluate("({to: TK.to, e: THR.th.entries.map(e => [e.kind, e.verdict, e.exit, (e.text||'').slice(0,60)]), r: THR.th.runs.map(r => [r.agent, r.role, r.status, r.error])})"))[:3000])
     th = page.locator("#tkconv").inner_text()
-    assert "Review loop:" in th and "Revision" in th and ("approved revision" in th or "requested a change" in th or "gave no verdict" in th)
+    # the fake reviewer echoes the prompt, whose first VERDICT is "approve" (server.py takes the last match;
+    # the greedy (.*) under re.S makes that the first): always an approval
+    assert "Review loop:" in th and "Revision" in th and "OpenCode approved revision" in th
     page.locator("#tkconv .revchip").first.click()
     page.wait_for_function("() => $('#gd').open && /revision [0-9a-f]{7,} against/.test(GD.data && GD.data.label || '')")
     assert "app.py" in page.locator("#gdfiles").inner_text()
-    git_stash = subprocess.run(["git", "stash", "list"], cwd=repo, capture_output=True, text=True).stdout
-    assert git_stash == ""                                  # nothing added to the person's stash list
+    assert git(repo, "stash", "list") == ""                                  # nothing added to the person's stash list
+
+
+def test_agents_in_parallel_each_in_a_worktree_and_one_is_applied(page, ember):
+    repo = ember["home"] / "Par"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n")
+    git_repo(repo)
+    (repo / "app.py").write_text("x = 2\n")                                   # uncommitted: the copies start from it
+    thread_task(page, repo, stay_in_panes=True)
+    page.locator("#tkto").click()
+    page.wait_for_selector("#tktodlg", state="visible")
+    for a in ("claude", "codex"):
+        page.locator(f'[data-toa="{a}"]').check()
+    page.locator("[name=tokind][value=parallel]").check()
+    page.locator("#tktodone").click()
+    assert "in parallel" in page.locator("#tkto").inner_text()
+    send(page, "@codex:gpt-x @codex:gpt-y\n@write new.py: y = 1")           # two models of one agent race
+    page.wait_for_function("() => document.querySelectorAll('#tkconv [data-wt=apply]').length === 2", timeout=40000)
+    th = page.locator("#tkconv").inner_text()
+    assert "In parallel, each in its own worktree" in th and "You → agents in parallel" in th
+    assert not (repo / "new.py").exists()
+    page.locator("#tkconv [data-wt=apply]").first.click()
+    page.wait_for_function("() => /Applied/.test($('#tkconv').textContent)", timeout=10000)
+    assert (repo / "new.py").read_text() == "y = 1" and (repo / "app.py").read_text() == "x = 2\n"
+    assert page.locator("#tkconv [data-wt=apply]").count() == 1                # the other copy stays to compare
+    page.locator("#tkconv [data-wt=discard]").last.click()
+    page.locator("#askok").click()
+    page.wait_for_function("() => /Discarded/.test($('#tkconv').textContent)", timeout=10000)
+    assert page.locator("#tkconv [data-wt=apply]").count() == 0

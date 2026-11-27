@@ -2,44 +2,24 @@
 
 Run:  EMBER_BROWSERS=chromium,webkit python -m pytest -q tests/test_browser_design_seams.py
 Each screen was built and tested on its own; these check what one screen hands
-another: a verdict from Code review shows in the conversation with its revision
-and the open-comment count, Agent activity's Diff opens that exact revision, and
-the Project graph's Open diff selects the file.
+another: Agent activity's Diff opens that exact revision, the Project graph's Open
+diff selects the file, and another task never inherits a screen's file. (A verdict from
+Code review showing in the conversation with the open-comment count is checked in
+test_browser_design_review.py.)
 """
 import json
-import subprocess
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_browser import ember, page  # noqa: F401,E402 (fixtures)
-from test_browser_design_review import thread_task, git  # noqa: E402
+from test_browser import ember, page, git, git_repo, png, thread_task  # noqa: F401 (fixtures)
 
 
 def _repo_task(page, ember):
     repo = ember["home"] / "Seams"
     (repo / "src").mkdir(parents=True)
-    git(repo, "init", "-q"); git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t")
     (repo / "src" / "a.py").write_text("import b\n")
     (repo / "src" / "b.py").write_text("X = 1\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "base")
-    thread_task(page, repo, "Change b\n@write src/b.py: X = 2\\n")
+    git_repo(repo)
+    thread_task(page, repo, "Change b\n@write src/b.py: X = 2\n")
     return repo
-
-
-def test_request_changes_shows_in_the_conversation_with_the_open_comment_count(page, ember):
-    _repo_task(page, ember)
-    page.evaluate("setScreen('review')")
-    page.wait_for_function("() => $('#gd').open && GD.data && GD.data.files.length")
-    page.locator(".gdl.p code").first.click()
-    page.locator("#gdtext").fill("Why 2?")
-    page.locator("#gdtext").press("Control+Enter")
-    page.wait_for_function("() => GD.comments[0] && GD.comments[0].id")
-    page.locator("#gdchanges").click()                                   # verdict + comments into the message
-    page.wait_for_function("() => SCREEN === 'conversation' && /Why 2\\?/.test($('#tktext').value)")
-    page.wait_for_function("() => /requested a change/.test($('#tkconv').textContent)", timeout=15000)
-    text = page.locator("#tkconv").inner_text()
-    assert "1 unresolved comment" in text                                 # the last comment entry's `open`
 
 
 def test_activity_diff_opens_the_exact_revision_and_graph_opens_the_file(page, ember):
@@ -64,7 +44,6 @@ def test_activity_diff_opens_the_exact_revision_and_graph_opens_the_file(page, e
 def test_opening_another_task_leaves_a_screen_showing_the_first_tasks_file(page, ember):
     """Referee 2026-11-27 M3: Output review on task A's figure, then task B opened (Home, the
     project menu): the screen must not stay on A's file, nor send it into B's message box."""
-    from test_browser import png
     a = ember["home"] / "TaskA"
     a.mkdir()
     (a / "fig.png").write_bytes(png(40, 30))
@@ -74,7 +53,7 @@ def test_opening_another_task_leaves_a_screen_showing_the_first_tasks_file(page,
     b.mkdir()
     thread_task(page, b, "second task")
     tb = page.evaluate("TK.cur.id")
-    page.wait_for_timeout(500)                                           # thread_task's own openTask(B) settles
+    page.wait_for_function("() => document.activeElement.id === 'tktitle'")   # thread_task's own openTask(B) settles (its last step)
     page.evaluate("id => openTask(id)", ta)
     page.wait_for_function("id => TK.cur && TK.cur.id === id", arg=ta)
     page.evaluate("([p, id]) => openReview(p, 'task', id)", [str(a / "fig.png"), ta])

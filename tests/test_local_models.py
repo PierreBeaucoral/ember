@@ -39,6 +39,9 @@ def lms(monkeypatch, tmp_path):
     monkeypatch.setattr(srv.opencode_client, "_get_json", lambda *a, **k: None)
     monkeypatch.setattr(srv, "_HARDWARE", {"chip": "Apple M2 Pro", "ram": 32 * GB, "unified": True, "gpus": [], "mem": 32 * GB})
     srv.LMS_GET.clear()
+    # the 30 s cache of local models: these fake ones must not outlive the test (a later OpenCode
+    # start would pick one as its default model and try to load it through a `lms` that is gone)
+    monkeypatch.setattr(srv, "_local_models", {"t": 0, "v": []})
     return state
 
 

@@ -5,20 +5,31 @@ Same harness as tests/test_browser.py. The docket lists every decision waiting o
 "needs you" box, tasks whose agents need you, a review loop's verdict not yet answered, and figures
 redrawn after your pins (GET /api/tasks: attention, review_ready, redrawn); the top bar counts them.
 """
-from test_browser import ember, page  # noqa: F401 (fixtures)
-from test_browser_design_review import thread_task
+from test_browser import ember, page, thread_task  # noqa: F401 (fixtures)
 
 
 def test_the_desk_leads_with_its_docket_and_the_count_ignores_empty_attention(page, ember):
+    # Home's cards (the 2026-11-27 design): projects, the side cards, a border and the panel colour
+    page.wait_for_selector("#homemain .hcard [data-act=open]")
+    assert page.locator("#homemain .htable tr[data-id]").count() == 2
+    assert page.locator("#homeside .hsection, #homeside .hcard").count() >= 2
+    style = page.evaluate("(() => { const s = getComputedStyle($('#homemain .htable').closest('section'));"
+                          " return [s.borderTopWidth, s.backgroundColor]; })()")
+    assert style[0] == "1px" and style[1] != "rgba(0, 0, 0, 0)"
+    # the top bar's usage meter
+    assert page.locator("#areabar #tnUsageT").is_visible()
+    page.wait_for_function("() => /5h/.test($('#tnUsageT').textContent)")
     page.wait_for_selector("#homemain .hdocket #hdock")
+    assert page.locator("#homemain .hdocket #hdock").is_visible()           # the Desk leads with its docket
     assert page.evaluate("$('#needs').parentNode.id") == "deskNeeds"          # the live box sits in the docket
     # a task with an empty attention list waits on nothing
     page.evaluate("TK.tasks = [{id: 'aaaaaaaaaaaa', title: 'Quiet', cwd: '/x', attention: [], sessions: []}];"
                   " renderHome()")
     assert page.locator("#abWait").is_hidden()
     assert page.locator("#hdock").inner_text() == "Nothing waits on you"
-    # leaving the Desk hands the box back to History's sidebar
+    # leaving the Desk hands the box back to History's sidebar (History: the projects sidebar)
     page.locator('#areatabs [data-area="history"]').click()
+    page.wait_for_function("() => state.layout === 'workspace'")
     page.wait_for_function("() => $('#needs').closest('#sidebar') !== null")
 
 
