@@ -70,6 +70,8 @@ def open_task(page, tid, expect, timeout=20000):
     """Pick a task in the list and wait for its conversation to show `expect`.
     20 s by default: longer than one orphaned 15 s Codex long poll, which on
     WebKit can hold the page's requests back (see the xfail tests below)."""
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
     page.locator(f'#tklist [data-task="{tid}"]').click()
     page.wait_for_function("([id, s]) => TK.cur && TK.cur.id === id && $('#tkconv').textContent.includes(s)",
                            arg=[tid, expect], timeout=timeout)
@@ -143,7 +145,7 @@ def test_two_tasks_stay_apart_through_a_handoff_task_switches_and_a_restart(page
     page.goto(ember["url"] + "/launch?k=" + ember["token"])
     page.wait_for_function("() => typeof AD !== 'undefined' && AD.list.length > 0")
     page.evaluate("setLayout('task')")
-    page.wait_for_selector(f'#tklist [data-task="{a}"]')
+    page.wait_for_selector(f'#tklist [data-task="{a}"]', state="attached")       # in the folded list
     assert {k: shape(t) for k, t in tasks(page).items()} == before
     open_task(page, a, "claude on alpha")
     assert page.evaluate("tkSession(TK.cur).id") == a_claude and "Claude Code" in page.locator("#tkmeta").inner_text()
@@ -184,6 +186,8 @@ def test_a_pending_codex_approval_survives_switching_tasks(page, ember):
     _new_task(page, ember["home"] / "Alpha", "codex", "say hi")
     page.wait_for_function("() => /echo: say hi/.test($('#tkconv').textContent)", timeout=10000)
     assert "needs attention" in page.locator("#tkgroups").inner_text().lower()   # the server knows
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
     page.locator(f'#tklist [data-task="{b}"]').click()
     page.wait_for_function("id => TK.cur.id === id", arg=b)
     page.locator(".tkask").wait_for(timeout=5000)
@@ -203,6 +207,8 @@ def test_switching_tasks_never_shows_the_previous_tasks_conversation(page, ember
     a, b = _two_codex_tasks(page, ember)                               # Beta on screen
     held = []
     page.route("**/api/task/messages*", lambda r: held.append(r))      # Alpha's read is slow
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
     page.locator(f'#tklist [data-task="{a}"]').click()
     page.wait_for_function("id => TK.cur.id === id && /Alpha/.test($('#tkmeta').textContent)", arg=a)
     try:

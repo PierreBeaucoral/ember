@@ -114,6 +114,7 @@ def test_new_task_from_all_panes_picks_a_model_and_stays(page, ember):
 def test_codex_terminal_starts_with_the_chosen_model(page, ember):
     alpha = ember["home"] / "Alpha"
     page.evaluate("setLayout('panes')")
+    page.locator("#sbConsole").click()                          # the terminal lives in the console drawer
     page.wait_for_selector("#btnCodex")
     choose(page, "codex-term", "gpt-x")
     page.locator("#btnCodex").click()

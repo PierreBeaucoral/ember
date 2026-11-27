@@ -19,6 +19,12 @@ checked byte for byte against the source on 2026-11-26 ("matches"); the one
   (400/500/600, Latin), SIL Open Font License 1.1 (`instrument-sans-LICENSE.txt`,
   `ibm-plex-mono-LICENSE.txt`): the interface and code faces, from the Fontsource npm packages
   (`@fontsource-variable/instrument-sans`, `@fontsource/ibm-plex-mono`), files renamed; added 2026-11-27.
+- **Source Serif 4 5.3.1** (variable weight 200–900 and optical size 8–60, roman and italic, Latin) and
+  **Public Sans 5.3.0** (variable weight 100–900, Latin), SIL Open Font License 1.1
+  (`source-serif-4-LICENSE.txt`, `public-sans-LICENSE.txt`): the reading serif and the interface sans
+  for the editor's-desk redesign, from the Fontsource npm packages (`@fontsource-variable/source-serif-4`,
+  `@fontsource-variable/public-sans`), files renamed; added 2026-11-27. Fontsource's `opsz` and
+  `standard` Source Serif files are byte-identical (both carry wght and opsz); the `opsz` ones are used.
 
 | File | Version | Source | sha256 | Upstream |
 |------|---------|--------|--------|----------|
@@ -29,6 +35,11 @@ checked byte for byte against the source on 2026-11-26 ("matches"); the one
 | `ibm-plex-mono-latin-500.woff2` | @fontsource/ibm-plex-mono 5.3.0 | npm tarball → `files/ibm-plex-mono-latin-500-normal.woff2` | 01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22 | matches |
 | `ibm-plex-mono-latin-600.woff2` | @fontsource/ibm-plex-mono 5.3.0 | npm tarball → `files/ibm-plex-mono-latin-600-normal.woff2` | 0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83 | matches |
 | `ibm-plex-mono-LICENSE.txt` | @fontsource/ibm-plex-mono 5.3.0 | npm tarball → `LICENSE` | 23b0a9d0c6d3f140a0b77e483c5cfa6bba574325ef5cb189ed9f2fec4884533f | matches |
+| `source-serif-4-latin-opsz.woff2` | @fontsource-variable/source-serif-4 5.3.1 | npm tarball → `files/source-serif-4-latin-opsz-normal.woff2` | f2ea9c12d2fe9bd3a9589b02ad2c0909da88f30938c91adc838c4f4098f9f9e0 | matches |
+| `source-serif-4-latin-opsz-italic.woff2` | @fontsource-variable/source-serif-4 5.3.1 | npm tarball → `files/source-serif-4-latin-opsz-italic.woff2` | 96e6393209728ab93c334ae739af8a040cd2006c82e8614d6465a8084db88f89 | matches |
+| `source-serif-4-LICENSE.txt` | @fontsource-variable/source-serif-4 5.3.1 | npm tarball → `LICENSE` | 18aabf190848725e2576eefb5c29ba06aac1029d02132252a7f312eac2e50cf3 | matches |
+| `public-sans-latin-wght.woff2` | @fontsource-variable/public-sans 5.3.0 | npm tarball → `files/public-sans-latin-wght-normal.woff2` | 5ed4d31c988e73b258894244f209069ebe77dc7e564861954b21198b6de90d68 | matches |
+| `public-sans-LICENSE.txt` | @fontsource-variable/public-sans 5.3.0 | npm tarball → `LICENSE` | 705a497c781f6463ff819abb513bb495f3fb05256f1d20321e3275813c0bafa5 | matches |
 | `addon-fit.min.js` | @xterm/addon-fit 0.10.0 | https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js | a6a7bbb33569f16aa3e18d71425e34d035fc89a0b7e8cba084f8855f91aa38f1 | matches |
 | `jbig2-LICENSE.txt` | pdf.js 6.5.438 | `package/wasm/LICENSE_*` of https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz, joined | f5cd6438ce4e99fdbc5c50bd5fe20800f95c1f5f731a2e06b57664fb5a147f25 | notices |
 | `jbig2.wasm` | pdf.js 6.5.438 | https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz → `wasm/jbig2.wasm` | 466f45c2a61a698152fb5400c27e56ff2ceb73dcb71fde3fc366a502308eaab0 | matches |

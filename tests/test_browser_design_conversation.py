@@ -53,7 +53,8 @@ def test_the_sidebar_groups_tasks_and_shows_each_agents_state(page, ember):
     # participants and the branch card (a plain folder)
     assert "4 participants" in page.locator("#tkmeta").inner_text()
     page.wait_for_function("() => /Plain folder/.test($('#tkbranch').textContent)")
-    # the + of Agents opens the To: dialog
+    # the + of Agents opens the To: dialog (the list is a drawer behind ☰ on Conversation, desk P3)
+    page.locator("#tkListToggle").click()
     page.locator("#tkAgentAdd").click()
     page.wait_for_selector("#tktodlg", state="visible")
 

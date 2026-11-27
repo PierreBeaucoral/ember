@@ -1,7 +1,33 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (2026-11-27): the editor's desk
 
+- **The editor's desk redesign** (plan: quality_reports/plans/2026-11-27_editors-desk-implementation.md; mockup:
+  quality_reports/plans/2026-11-27_ember-reimagined/). Agents write, you referee.
+  - Shell: a top bar of five areas (Desk, Tasks, History, Ledger, Setup), the task's tabs (Conversation,
+    Changes, Runs, Files, Map), one "◆ N waiting" count, the 5-hour meter, search (⌘K) and light/dark (⌘⇧L).
+    The icon rail is gone; the terminal lives in a console drawer over any area (Terminal in the status bar,
+    ⌃`). Keys: g then d/t/h/l/s for areas, ⌥1–5 for task tabs. All panes stays as a view (⌘K, Setup › Appearance).
+  - Desk (was Home): a docket of every decision waiting on you first (permission prompts with Allow once,
+    your turn, tasks whose agents need you) under a claim heading; then Continue, Tasks, recent chats.
+  - Changes: Code review and Output review are one screen per revision (code, outputs, plan.md, checks
+    marked Reported or Ember verified) ending in one verdict bar: Accept revision, Request changes, Hand over.
+  - Runs: the task's runs as lanes on a time axis (state as shape and colour, "waiting for your Allow"),
+    council answers side by side with linked citations. Files: the explorer, its preview, the watched Output
+    folder and graphify as a task tab. Map: restyled, scope Whole project / This task / What the lead touched.
+  - History: three columns (projects, the session set in a reading serif, Context window now and Memory).
+    Ledger: limits side by side (official, or the P90 estimate labelled), today and this week, the heatmap,
+    where the week went, what fills the context. Setup: eleven pages (config inventory, memory, guard log,
+    agents and models, new chat defaults, accounts, add-ons, alerts, appearance, help, app and privacy).
+  - Local models (Setup › Agents and models): LM Studio's server on/off, loaded models (Unload), downloaded
+    (Load), candidates to download, each marked fits well / tight / too big for this computer's memory
+    (fits ≤ 0.5×RAM − 2 GB, tight ≤ 0.7×RAM − 2 GB); the same mark in every model picker. Routes
+    GET /api/local/models, POST /api/local/server, /api/local/load, /api/local/unload.
+  - Look: the Natural History theme (MVZlibrary palette by E. A. Chambers, MIT) in dark and light is the new
+    default; a saved theme is kept. Public Sans for the interface and Source Serif 4 for agents' prose
+    (vendored, OFL); type scale 12·13·14·16·17·20·26·34; sentence-case labels; headings as claims.
+  - Fix: opening a task while Output review showed another task's file could leave the screen up (a race;
+    the WebKit seams test failed 3 runs in 6, now 6 in 6).
 - **Project graph: a graphify tab.** A project with `graphify-out/graph.html` gets a fourth tab that
   shows graphify's own graph (functions, classes, concepts and their communities) in the screen,
   with when it was built and **Rebuild with /graphify**. Why it differs from the other tabs: Ember's

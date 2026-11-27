@@ -17,14 +17,16 @@ def menu_items(page):
     return page.locator("#menu [role^=menuitem]").all_inner_texts()
 
 
-def test_the_rail_settings_and_the_sidebar_more_reach_theme_addons_and_quit(page, ember):
-    page.locator("#btnMe").click()
-    items = menu_items(page)
-    for name in ("Theme…", "Add-ons", "Quit Ember"):
-        assert name in items, items
-    page.get_by_role("menuitem", name="Add-ons").click()
-    page.wait_for_selector("#addons", state="visible")
-    page.locator("#adclose").click()
+def test_setup_and_the_sidebar_more_reach_theme_addons_and_quit(page, ember):
+    # Setup is an area of pages: Appearance (themes), Add-ons, App and privacy (Quit)
+    page.locator('#areatabs [data-area="setup"]').click()
+    page.wait_for_selector("#area-setup #setup-nav", state="visible")
+    page.evaluate("showSetup('look')")
+    page.wait_for_function("() => /Natural History/.test($('#setup-page').textContent)")
+    page.evaluate("showSetup('addons')")
+    page.wait_for_selector("#area-setup #adlist", state="visible")
+    page.evaluate("showSetup('app')")
+    page.wait_for_function("() => /Quit/.test($('#setup-page').textContent)")
     page.evaluate("setLayout('workspace')")
     page.locator("#btnSideMore").click()
     assert "Theme…" in menu_items(page)
@@ -61,8 +63,9 @@ def test_home_renders_its_cards(page, ember):
     style = page.evaluate("(() => { const s = getComputedStyle($('#homemain .htable').closest('section'));"
                           " return [s.borderTopWidth, s.backgroundColor]; })()")
     assert style[0] == "1px" and style[1] != "rgba(0, 0, 0, 0)"
-    page.locator("#homenav [data-h=chats]").click()
-    page.wait_for_function("() => state.layout !== 'home'")                # Chats: the projects sidebar
+    assert page.locator("#homemain .hdocket #hdock").is_visible()           # the Desk leads with its docket
+    page.locator('#areatabs [data-area="history"]').click()
+    page.wait_for_function("() => state.layout === 'workspace'")           # History: the projects sidebar
 
 
 def test_the_workspace_at_900_has_no_horizontal_overflow(page, ember):
@@ -81,6 +84,6 @@ def test_the_workspace_at_900_has_no_horizontal_overflow(page, ember):
         assert page.evaluate(NO_OVERFLOW), layout
 
 
-def test_the_status_bar_shows_the_usage_meter(page, ember):
-    assert page.locator("#statusbar #tnUsageT").is_visible()
+def test_the_top_bar_shows_the_usage_meter(page, ember):
+    assert page.locator("#areabar #tnUsageT").is_visible()
     page.wait_for_function("() => /5h/.test($('#tnUsageT').textContent)")

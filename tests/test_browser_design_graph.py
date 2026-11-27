@@ -140,12 +140,13 @@ def test_a_task_shows_its_changes_agent_activity_and_asks_with_paths(page, ember
     page.wait_for_timeout(3000)
     assert not asked, asked
     # Agent activity: what each agent's steps name, marked and labelled as reported
+    # (desk p5: "What the lead touched" follows the lead first, Claude Code by default; Codex is one click)
     page.locator("#gxv-agents").click()
-    page.wait_for_selector('#scr-graph [data-gxagent="codex"].active')
+    page.wait_for_selector('#scr-graph [data-gxagent="claude"].active')
+    page.wait_for_selector(f'{NODES}[data-gxid="note.txt"] .gx-mark.read')
+    page.locator('#scr-graph [data-gxagent="codex"]').click()
     page.wait_for_selector(f'{NODES}[data-gxid="b.py"] .gx-mark.edited')
     assert "edited by Codex (reported)" in page.get_attribute(f'{NODES}[data-gxid="b.py"]', "aria-label")
-    page.locator('#scr-graph [data-gxagent="claude"]').click()
-    page.wait_for_selector(f'{NODES}[data-gxid="note.txt"] .gx-mark.read')
     # the inspector: changed counts, the run that edited it
     page.locator("#gxv-task").click()
     page.wait_for_selector(f'{NODES}[data-gxid="b.py"]')

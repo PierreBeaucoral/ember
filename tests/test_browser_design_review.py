@@ -79,14 +79,8 @@ def test_the_review_screen_comments_threads_and_verdicts(page, ember):
     assert page.get_by_role("button", name="Reopen").count() == 1
     assert "Resolved by You" in page.locator("#gddiff .comment-resolved").inner_text()
 
-    # Approve: your verdict in the thread
-    page.locator("#gdapprove").click()
-    page.wait_for_function("() => /You approved/.test($('#toasts').textContent)")
-    th = page.evaluate("api('/api/thread?task=' + TK.cur.id)")
-    v = [e for e in th["entries"] if e["kind"] == "verdict"]
-    assert v and v[-1]["verdict"] == "approve" and v[-1]["by"] == "you" and v[-1]["rev"] == ""
-
     # Request changes: the verdict, and the open comments into the message to Codex; back to the conversation
+    assert page.locator("#gdchanges").inner_text() == "Request changes (1)"            # the agent's open thread
     page.locator("#gdchanges").click()
     page.wait_for_function("() => !$('#gd').open && SCREEN === 'conversation'")
     msg = page.locator("#tktext").input_value()
@@ -94,6 +88,16 @@ def test_the_review_screen_comments_threads_and_verdicts(page, ember):
     page.wait_for_function("() => document.activeElement.id === 'tktext'")
     th = page.evaluate("api('/api/thread?task=' + TK.cur.id)")
     assert [e["verdict"] for e in th["entries"] if e["kind"] == "verdict"][-1] == "changes"
+
+    # Accept revision (desk · p4, the verdict bar): the open thread resolved, then your approval in the thread
+    page.evaluate("setScreen('review')")
+    page.wait_for_function("() => $('#gd').open && GD.data && GD.data.files.length")
+    page.locator("#gdapprove").click()
+    page.wait_for_function("() => /You accepted/.test($('#toasts').textContent)")
+    assert all(c["status"] == "resolved" for c in comments(page) if not c.get("parent"))
+    th = page.evaluate("api('/api/thread?task=' + TK.cur.id)")
+    v = [e for e in th["entries"] if e["kind"] == "verdict"]
+    assert v and v[-1]["verdict"] == "approve" and v[-1]["by"] == "you" and v[-1]["rev"] == ""
 
     # an exact revision (a thread's revision chip): its sha in the top bar and on new comments
     (repo / "src" / "nav.js").write_text("function onTap(e){\n  e.preventDefault();\n}\n")
@@ -109,7 +113,7 @@ def test_the_review_screen_comments_threads_and_verdicts(page, ember):
     page.wait_for_function("() => GD.comments.length && GD.comments.every(c => c.id)")
     assert comments(page)[-1]["rev"] == b
     # the rail back to the conversation closes the screen; a reload never lands on an empty one
-    page.locator("#rail [data-screen=conversation]").click()
+    page.locator("#tasktabs [data-screen=conversation]").click()
     page.wait_for_function("() => !$('#gd').open && $('#tkmain').offsetParent")
     page.evaluate("setScreen('review')")
     page.wait_for_function("() => $('#gd').open")
@@ -132,10 +136,8 @@ def test_a_plain_folder_task_reviews_since_the_start_and_narrow_is_a_drawer(page
     page.locator("#gdtext").press("Control+Enter")
     page.wait_for_function("() => GD.comments[0] && GD.comments[0].id")
     assert comments(page)[0]["rev"] == ""                                  # no commit in a plain folder
-    # the reply box sends to the task through its own composer
-    page.locator("#gdreply").fill("please also fix the title")
-    page.locator("#gdreply").press("Enter")
-    page.wait_for_function("() => THR.th.entries.some(e => e.kind === 'message' && /fix the title/.test(e.text))", timeout=15000)
+    # desk · p4: Changes has no reply box of its own (the Conversation tab is beside it); its file column says how to move
+    assert not page.locator("#gdreply").is_visible() and page.locator("#gdclose").is_visible()
 
     # 900 x 700: a drawer over the conversation, the files a select, nothing wider than the window
     page.set_viewport_size({"width": 900, "height": 700})

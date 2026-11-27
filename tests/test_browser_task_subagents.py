@@ -30,9 +30,13 @@ def test_the_claude_sidebar_row_opens_and_collapses_its_subagents(page, ember):
         "([id, root, session]) => api('/api/tasks', {id, link: {provider: 'claude', id: session, root}})",
         [task["id"], str(root), session],
     )
-    conversation = page.locator('#rail [data-screen="conversation"]')
+    page.locator('#areatabs [data-area="tasks"]').click()            # the task tabs show inside Tasks
+    conversation = page.locator('#tasktabs [data-screen="conversation"]')
     conversation.click()
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
     page.locator(f'#tklist [data-task="{task["id"]}"]').click()
+    page.locator("#tkListToggle").click()                          # picking a task folds the list again
     row = page.locator('#tkagents button.tkagc[data-subs="claude"]')
     listing = page.locator("#tksubs-claude")
     expect = sync_api.expect
@@ -54,7 +58,8 @@ def test_the_claude_sidebar_row_opens_and_collapses_its_subagents(page, ember):
     expect(page.locator("#shead h2")).to_have_text("Subagent agent-library")
     expect(page.locator("#main").get_by_text("Done with Find related papers", exact=True)).to_be_visible()
 
-    # The transcript opens in the Session pane. Return to the task to collapse its list.
+    # The transcript opens in History's session pane. Return to the task to collapse its list.
+    page.locator('#areatabs [data-area="tasks"]').click()
     conversation.click()
     expect(row).to_have_attribute("aria-expanded", "true")
     row.click()
@@ -65,7 +70,8 @@ def test_the_claude_sidebar_row_opens_and_collapses_its_subagents(page, ember):
 def test_a_live_thread_update_keeps_the_finished_runs_activity_open(page, ember):
     open_thread_task(page, ember["home"] / "Alpha")
     settled(page, 1)
-    page.locator('#rail [data-screen="conversation"]').click()
+    page.locator('#areatabs [data-area="tasks"]').click()
+    page.locator('#tasktabs [data-screen="conversation"]').click()
 
     expect = sync_api.expect
     run = page.locator("#tkconv .run")

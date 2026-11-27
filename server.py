@@ -65,7 +65,7 @@ import opencode_client  # noqa: E402
 HAS_TERMINAL = HAS_PTY or winconpty.unsupported_reason() is None
 
 
-VERSION = "1.6.0"      # single source: build-app.sh and the HTTP header read it
+VERSION = "2.0.0"      # single source: build-app.sh and the HTTP header read it
 HERE = Path(__file__).resolve().parent
 # Inside Ember.app (Contents/Resources) or a PyInstaller build, the code folder
 # is replaced wholesale on every update: nothing may be written there.
@@ -2682,7 +2682,51 @@ def tasks_view():
         # hook events, which the page already has (EV.sess) and adds itself
         v["attention"] = [{"provider": r["provider"], "id": r["id"], "why": "approval"}
                           for r in t["sessions"] if r["id"] in waiting.get(r["provider"], ())]
+        # an agent's editing run waits for the person's Allow (the Desk's docket)
+        v["attention"] += [{"provider": r["agent"], "id": r["id"], "why": "allow"}
+                           for r in list(RUNS.values()) if r["task"] == t["id"] and r["status"] == "asking"]
+        v["review_ready"] = review_ready(t["id"])
+        v["redrawn"] = redrawn_outputs(t.get("worktree") or t["cwd"])
         out.append(v)
+    return out
+
+
+def review_ready(task_id):
+    """The last verdict of a review loop, when the person has not answered it since (accept or
+    changes): the Desk lists it as a decision waiting. None otherwise."""
+    try:
+        entries = thread_read(task_id)
+    except ValueError:
+        return None
+    for e in reversed(entries):
+        if e.get("kind") != "verdict":
+            continue
+        if e.get("by") == "you" or not e.get("loop"):
+            return None
+        return {"verdict": e.get("verdict"), "run": e.get("run"), "revision": e.get("revision"), "ts": e.get("ts")}
+    return None
+
+
+REDRAWN_CACHE = {}                           # folder -> (when, result); ponytail: 30 s, a walk per /api/tasks is costly
+
+
+def redrawn_outputs(top, ttl=30):
+    """Figures and PDFs redrawn since their pinned comments were saved (review_read's "stale"),
+    for the Desk. Only files newer than their .review/*.json are hashed."""
+    hit = REDRAWN_CACHE.get(top)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    out = []
+    for f in review_files(top):
+        img = f.parent.parent / f.name[:-len(".json")]
+        try:
+            if img.stat().st_mtime <= f.stat().st_mtime:
+                continue
+            if review_read(str(img))["stale"]:
+                out.append(str(img))
+        except (OSError, ValueError):
+            continue
+    REDRAWN_CACHE[top] = (time.time(), out)
     return out
 
 
@@ -4207,7 +4251,7 @@ def local_suggestion(brief, models, specs):
     if not brief_is_small(brief):
         return {"suggest": False, "why": "not a small task"}
     ram = specs.get("ram") or 0
-    fits = [m for m in models if m.get("size_bytes") and ram and m["size_bytes"] <= ram / 2]
+    fits = [m for m in models if model_fit(m.get("size_bytes"), ram) == "fits"]
     if not fits:
         return {"suggest": False, "why": "no downloaded local model fits this computer" if models
                 else "no local model downloaded", "ram": ram}
@@ -4461,6 +4505,143 @@ def lmstudio_status():
     installed = bool(opencode_client.find_lms())
     running = installed and opencode_client._get_json("http://127.0.0.1:1234/v1/models", timeout=0.5) is not None
     return {"installed": installed, "running": running}
+
+
+# ---------------------------------------------------------------- desk · p6c: the Local models screen
+# GET /api/local/models feeds the screen: this machine, LM Studio's server, what is loaded and downloaded,
+# and a short list to download, each with a fit verdict. POST /api/local/server (on/off), /api/local/load,
+# /api/local/unload; downloads keep /api/local/get. Ids are checked against what `lms` lists now, and every
+# call goes through lms_run (an argument list, never a shell).
+
+# How well a model fits this machine's memory, in bytes (GB below = 1024³ bytes, as Ember shows sizes).
+# The JS twin (modelFit in index.html) must match: tests/test_frontend.js reads these three lines.
+# - fits: weights up to half the memory less 2 GB. The other half stays with macOS, the editor, the agents
+#   and the browser; the 2 GB go to the context (KV) cache and LM Studio's runtime.
+# - tight: up to 0.7 x memory less 2 GB. macOS lets the GPU wire about two-thirds of unified memory by
+#   default on a 32 GB Mac (21.3 GB; three-quarters on bigger ones): weights and cache must fit under it,
+#   and the rest of the machine gets squeezed (swap, slow answers).
+# - too big: above that, it does not load on the GPU, or pages to disk.
+# On 32 GB: fits up to 14 GB (gemma-4-12b 6.3 GB, gpt-oss-20b 11.3 GB), tight up to 20.4 GB (a 30B coder,
+# 16 GB), too big above. ponytail: a size rule, not a benchmark; ignores context length and MoE speed-ups.
+FIT_SHARE = 0.5
+TIGHT_SHARE = 0.7
+FIT_HEADROOM = 2 * 1024 ** 3
+
+
+def model_fit(size_bytes, mem_bytes):
+    """"fits" | "tight" | "too big" for a model of `size_bytes` on `mem_bytes` of memory; None if either is unknown."""
+    if not size_bytes or not mem_bytes:
+        return None
+    if size_bytes <= FIT_SHARE * mem_bytes - FIT_HEADROOM:
+        return "fits"
+    return "tight" if size_bytes <= TIGHT_SHARE * mem_bytes - FIT_HEADROOM else "too big"
+
+
+# What to download, with the size of the variant LM Studio picks on a Mac (about; `lms get -y` decides).
+LOCAL_CANDIDATES = [
+    ("google/gemma-4-12b", "Gemma 4 12B", 6_773_464_929, "General use, reads images, calls tools"),
+    ("openai/gpt-oss-20b", "gpt-oss 20B", 12_110_000_000, "OpenAI's open model; Codex's local mode is made for it"),
+    ("qwen/qwen3-coder-30b", "Qwen3 Coder 30B", 17_190_000_000, "A coding model"),
+    ("openai/gpt-oss-120b", "gpt-oss 120B", 63_390_000_000, "For machines with 96 GB or more"),
+]
+_HARDWARE = {}
+
+
+def local_hardware():
+    """{chip, ram, unified, gpus: [{name, vram}], mem}: `mem` is what fit is judged against, the RAM.
+    ponytail: an NVIDIA card's VRAM is shown, not used (LM Studio splits a model between VRAM and RAM);
+    judge against VRAM if that advice proves too kind on such a machine."""
+    if not _HARDWARE:
+        s = machine_specs()
+        gpus, smi = [], shutil.which("nvidia-smi")
+        if smi:
+            try:
+                r = subprocess.run([smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                                   capture_output=True, text=True, timeout=5,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                for line in r.stdout.splitlines():
+                    name, _, mib = line.rpartition(",")
+                    if name.strip() and mib.strip().isdigit():
+                        gpus.append({"name": name.strip(), "vram": int(mib) * 1024 ** 2})
+            except (OSError, subprocess.SubprocessError):
+                pass
+        _HARDWARE.update(chip=s["chip"], ram=s["ram"], unified=s["unified"], gpus=gpus, mem=s["ram"])
+    return dict(_HARDWARE)
+
+
+def lms_list(*args):
+    """`lms <args> --json` as a list of objects; [] when lms is missing or answers oddly."""
+    try:
+        v = json.loads(lms_run(*args, "--json", timeout=20).stdout or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def lmstudio_server():
+    """{installed, running, port} from `lms server status --json`; the HTTP probe if it does not answer."""
+    if not opencode_client.find_lms():
+        return {"installed": False, "running": False, "port": None}
+    try:
+        j = json.loads(lms_run("server", "status", "--json", timeout=10).stdout)
+        return {"installed": True, "running": bool(j["running"]), "port": j.get("port")}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        st = lmstudio_status()
+        return {**st, "port": 1234 if st["running"] else None}
+
+
+def local_models_view():
+    """Everything the Local models screen shows, each model with its fit on this machine."""
+    hw = local_hardware()
+    fit = lambda b: model_fit(b, hw["mem"])
+    lm = lmstudio_server()
+    have = local_models_cached(0)           # fresh, and every picker gets it too
+    size = {m["id"]: m.get("size_bytes") for m in have if m["runtime"] == "lmstudio"}
+    loaded = [{"runtime": "lmstudio", "id": x.get("modelKey") or x.get("identifier"),
+               "identifier": x.get("identifier") or x.get("modelKey"),
+               "size_bytes": x.get("sizeBytes") or size.get(x.get("modelKey") or x.get("identifier"))}
+              for x in (lms_list("ps") if lm["installed"] else []) if x.get("modelKey") or x.get("identifier")]
+    loaded += [{"runtime": "ollama", "id": m["id"], "identifier": None, "size_bytes": m.get("size_bytes")}
+               for m in have if m["runtime"] == "ollama" and m.get("loaded")]
+    return {"hardware": hw, "lmstudio": lm,
+            "loaded": [{**m, "fit": fit(m["size_bytes"])} for m in loaded],
+            "downloaded": [{**m, "fit": fit(m.get("size_bytes"))} for m in have],
+            "candidates": [{"id": i, "label": label, "size_bytes": b, "note": note, "fit": fit(b),
+                            "downloaded": i in size} for i, label, b, note in LOCAL_CANDIDATES],
+            "download": next((j for j in LMS_GET.values() if j["status"] == "running"), None)}
+
+
+def lmstudio_server_set(on):
+    """LM Studio's server on (True) or off (False), on the person's click."""
+    if not isinstance(on, bool):
+        raise ValueError("on: true or false")
+    r = lms_run("server", "start" if on else "stop", timeout=60)
+    if lmstudio_server()["running"] != on:
+        raise RuntimeError(f"LM Studio's server did not {'start' if on else 'stop'}: "
+                           + (r.stderr or r.stdout or "").strip()[-300:])
+    return local_models_view()
+
+
+def lmstudio_load_listed(mid):
+    """Load a model `lms ls` lists (never a name passed through unchecked)."""
+    mid = str(mid or "")
+    if mid.startswith("-") or mid not in {m["id"] for m in local_models_cached(0) if m["runtime"] == "lmstudio"}:
+        raise ValueError("not a model LM Studio has on this computer: " + mid[:120])
+    lmstudio_load(mid)
+    _AGENTS_CACHE.clear()
+    return local_models_view()
+
+
+def lmstudio_unload_listed(ident):
+    """Unload a model `lms ps` lists, by its identifier."""
+    ident = str(ident or "")
+    if ident.startswith("-") or ident not in {str(x.get("identifier") or x.get("modelKey")) for x in lms_list("ps")}:
+        raise ValueError("not a model LM Studio has loaded: " + ident[:120])
+    r = lms_run("unload", ident, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError(f"LM Studio could not unload {ident}: " + (r.stderr or r.stdout or "").strip()[-300:])
+    _AGENTS_CACHE.clear()
+    return local_models_view()
 
 
 def agent_bin(name, env_var):
@@ -7514,6 +7695,10 @@ class Handler(BaseHTTPRequestHandler):
                                        min(20.0, float(qs.get("wait", ["0"])[0] or 0))))
                 return
 
+            if p == "/api/local/models":               # desk · p6c: the Local models screen
+                self._json(local_models_view())
+                return
+
             if p == "/api/local/get":                  # a download's progress (POST starts it)
                 j = LMS_GET.get(qs.get("id", [""])[0])
                 if not j:
@@ -7845,6 +8030,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(lmstudio_get(body.get("name")))
                 return
 
+            if p in ("/api/local/server", "/api/local/load", "/api/local/unload"):   # desk · p6c, on a click
+                try:
+                    self._json(lmstudio_server_set(body.get("on")) if p == "/api/local/server" else
+                               lmstudio_load_listed(body.get("id")) if p == "/api/local/load" else
+                               lmstudio_unload_listed(body.get("id")))
+                except RuntimeError as e:          # LM Studio said no: not a "too many requests"
+                    self._err(502, str(e))
+                return
+
             if p == "/api/local/lmstudio-start":       # only on the person's click
                 lms = opencode_client.find_lms()
                 if not lms:
@@ -8078,7 +8272,8 @@ class Handler(BaseHTTPRequestHandler):
             if q and p == "/api/opencode/status":
                 out = opencode_status()
             elif q and p == "/api/opencode/local-models":
-                out = {"models": local_models_cached(0), "lmstudio": lmstudio_status()}
+                out = {"models": local_models_cached(0), "lmstudio": lmstudio_status(),
+                       "mem": local_hardware()["mem"]}      # desk · p6c: fit advice in the pickers
             elif q and p == "/api/opencode/models":
                 # a model downloaded since OpenCode started: picked up while nothing runs
                 c.refresh()

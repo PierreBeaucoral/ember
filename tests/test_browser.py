@@ -290,7 +290,7 @@ def test_a_codex_task_in_a_plain_folder_asks_then_answers_and_reviews(page, embe
     page.locator("#tkReview").click()
     page.wait_for_function("() => $('#gd').open && $('#gd').classList.contains('docked')")
     page.wait_for_function("() => /draft.md/.test($('#gdfiles').textContent)")
-    assert page.locator("#gdreply").is_visible()                     # the Code review screen: a reply box beside the diff
+    assert page.locator("#gdclose").is_visible()                     # Changes (desk · p4): the way back sits above the file list
     page.locator("#gdclose").click()
     page.wait_for_function("() => document.activeElement.id === 'tkReview'")      # the dialog's async "close" moves it
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -657,6 +657,7 @@ def _pi_ran(ember):
 
 def test_pi_is_offered_only_when_installed_and_starts_in_the_chosen_folder(page, ember):
     page.evaluate("setLayout('workspace')")
+    page.locator("#sbConsole").click()                          # the terminal lives in the console drawer
     page.locator("#btnPi").click()
     page.get_by_role("menuitem", name="Alpha").click()
     page.wait_for_function("() => [...TM.terms.values()].some(t => t.kind === 'pi' && t.id)", timeout=5000)
@@ -692,8 +693,8 @@ def test_a_pi_task_opens_a_pi_terminal_in_the_task_folder_with_the_brief(page, e
     _new_task(page, folder, "pi", "- tidy the notes")
     page.wait_for_function("() => [...TM.terms.values()].some(t => t.kind === 'pi' && t.id)", timeout=5000)
     assert _pi_ran(ember) == [str(folder), " - tidy the notes"]       # a leading "-" is not a flag
-    assert page.locator("#termbody").is_visible()
-    assert page.evaluate("state.layout") != "task"
+    assert page.locator("#termbody").is_visible()                      # the console drawer opens over the task
+    assert page.evaluate("!$('#console').hidden")
 
 
 def test_the_release_pdf_self_test_draws_a_page_and_reports_it(ember):
@@ -832,6 +833,8 @@ def test_a_small_brief_offers_a_local_model_and_the_choice_reaches_opencode(page
     sent = []
     page.on("request", lambda q: sent.append(q.post_data_json) if q.url.endswith("/api/opencode/start") else None)
     page.evaluate("setLayout('task')")
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
     page.locator("#tkNew").click()
     page.locator("#tknpath").fill(str(ember["home"] / "Beta"))
     page.locator("#tknbrief").fill("Fix the typo in the README title")
@@ -995,6 +998,8 @@ def test_a_task_in_a_new_worktree_leaves_the_folder_untouched(page, ember):
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
     git("init", "-q"); git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "start")
     page.evaluate("setLayout('task')")
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
     page.locator("#tkNew").click()
     page.locator("#tknpath").fill(str(repo))
     page.locator("#tknagent").select_option("codex")
@@ -1046,6 +1051,8 @@ def test_opencode_in_a_worktree_task_works_in_the_worktree(page, ember):
     bodies = []
     page.on("request", lambda q: bodies.append(q.post_data_json) if "/api/opencode/" in q.url and q.method == "POST" else None)
     page.evaluate("setLayout('task')")
+    if not page.locator("#tklist").is_visible():                       # Conversation: the list is a drawer behind ☰
+        page.locator("#tkListToggle").click()
     page.locator("#tkNew").click()
     page.locator("#tknpath").fill(str(repo))
     page.locator("#tknagent").select_option("opencode")

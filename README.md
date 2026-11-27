@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/PierreBeaucoral/ember/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/PierreBeaucoral/ember/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Version 1.6.0" src="https://img.shields.io/badge/version-1.6.0-dd876d">
+  <img alt="Version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-376988">
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-2ea44f">
   <img alt="macOS | Linux | Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey">
@@ -43,27 +43,28 @@ git clone https://github.com/PierreBeaucoral/ember.git && cd ember && python3 se
 ```
 
 <p align="center">
-  <img src="docs/assets/layout.svg" alt="Ember's Workspace layout: a dark rail with Home, the task screens, search, Layout and Settings; sidebar of projects and chats; the conversation with folded turn summaries above a docked terminal; an inspector on the right with Plan, Usage, Output, Files and Config tabs, showing the plan checklist; a status bar with the connection and the 5-hour usage meter" width="100%">
+  <img src="docs/assets/layout.svg" alt="Ember's editor's desk: a top bar with the five areas (Desk, Tasks, History, Ledger, Setup), the waiting count, the 5-hour meter, Search and light or dark; History open with projects and chats, the session set for reading with a context spine, and the context window and memory on the right; a status bar with Terminal, which opens the console drawer, and Help" width="100%">
 </p>
 
-**Layouts.** A dark **rail** sits on the left of every screen: **E** (back to Home), a task's
-five screens (Conversation, Code review, Output review, Agent activity, Project graph), then
-search (the ⌘K palette), **Layout** and **Settings** (theme, add-ons, alerts, account, help,
-quit). The 5-hour usage meter is in the status bar at the bottom. The Layout menu has Home,
-Tasks and these:
+**Areas.** Ember is built like an editor's desk: agents write, you referee. A top bar holds five
+areas and, on every screen, one **◆ N waiting** count, the 5-hour meter, search (⌘K) and light/dark (⌘⇧L):
 
-- **Home**, where Ember opens unless a conversation is live: continue where you left off
-  (Claude's last words, plan progress), recent chats across projects, start a new chat in a
-  folder, runs started by `claude -p` (digests, retrospectives) in their own list, and on the right the setup checklist, your usage in one sentence and the latest outputs
-- **Workspace**, the default once a chat is open: the sidebar, the conversation with the
-  terminal docked below it (**Hide** folds it), and an inspector with **Plan · Usage · Output ·
-  Files · Config** tabs. **Ctrl+0** hides and shows the inspector
-- **All panes**: every pane at once in a grid, as in RStudio, **resized by dragging** the splitters
+- **Desk**, where Ember opens: a docket of every decision waiting on you (permission prompts with
+  **Allow once**, your turn, tasks whose agents need you), then continue where you left off, tasks,
+  recent chats across projects and runs started by `claude -p`; on the right the setup checklist, your
+  usage in one sentence and the latest outputs
+- **Tasks**: a task's tabs, **Conversation · Changes · Runs · Files · Map** (⌥1–5)
+- **History**: every project and chat, the session set for reading with a context spine (one bar per
+  request; a click jumps there), and on the right the context window now and the project's memory
+- **Ledger**: limits side by side (official, or the P90 estimate labelled as one), today and this week,
+  output per day, where the week went and what fills the context
+- **Setup**: config inventory, memory, guard log, agents and local models, new chat defaults, accounts,
+  add-ons, alerts, appearance, help and practice, app and privacy
 
-Any pane can be **maximized (⛶)**, and the layout is saved between sessions. Simple mode
-picks Workspace, full mode All panes. The coral accent marks navigation, focus and activity; diff,
-warning and success colors keep their own meanings. **Ember Dark** and **Ember Light**
-join the eight classic editor themes.
+`g` then `d` / `t` / `h` / `l` / `s` changes area. The terminal lives in a **console drawer** over any
+area: **Terminal** in the status bar, or ⌃`. **All panes**, every pane at once as in RStudio, stays as a
+view (⌘K, or Setup › Appearance). The default theme is **Natural History** (dark and light, after
+E. A. Chambers' MVZlibrary palette); **Ember Dark**, **Ember Light** and eight editor themes remain.
 
 | | |
 |---|---|
@@ -98,7 +99,7 @@ into any session in an embedded terminal.
   sent while a turn runs waits for it. Gemini, z.ai and other providers appear once connected in
   OpenCode (`opencode auth login`; the Z.AI Coding Plan is supported, the Gemini student plan is not:
   Google ended its use in coding tools in June 2026, use an AI Studio API key).
-- The **left rail** switches between a task's five screens:
+- The **task tabs** switch between a task's five screens (Changes merges Code review and Output review into one changeset with one verdict bar; Runs draws the runs as lanes on a time axis):
   - **Conversation**: the task sidebar (project, tasks, the task's agents with model and status,
     branch or worktree, Terminal, Plan, Usage, Files, Config), the messages, coordination rows
     (checks, verdicts, comments, accepted outputs, handoffs), a change card, and a composer
@@ -329,7 +330,7 @@ into any session in an embedded terminal.
   `CLAUDE_DEVTOOLS_URL`, so a session can tell it's running inside the dashboard
 
 **Keyboard and navigation**
-- **⌘K command palette** (Ctrl+K off macOS; also the search icon in the rail): opened
+- **⌘K command palette** (Ctrl+K off macOS; also **Search** in the top bar): opened
   empty, it suggests the next move (Resume, New chat, Jump to the next error, Go to Home),
   then your recent chats across projects, then everything else. `@` sessions, `#` full-text
   search, `/` files, `>` commands. ⌘P jumps to a session; `?` lists every shortcut
@@ -416,7 +417,7 @@ into any session in an embedded terminal.
 **Account profiles**
 - Claude Code keeps one account per config folder: `~/.claude`, or any other through
   `CLAUDE_CONFIG_DIR`. Ember lists `~/.claude` and every `~/.claude-<name>` folder, with
-  the account's e-mail, under **Settings → Account** in the rail (shown once there
+  the account's e-mail, under **Setup › Accounts** (shown once there
   are two)
 - Switching shows that profile's chats, usage, config and plans, and new terminals start
   with `CLAUDE_CONFIG_DIR` pointing at it; terminals already open keep their account.
@@ -428,7 +429,7 @@ into any session in an embedded terminal.
   them either), and the retrospective runs only where `/improve` is installed
 
 **Notifications (Alerts)**
-- Off by default. Turned on with **Settings → Alerts** in the rail, Ember tells you through your OS when a session **waits for
+- Off by default. Turned on in **Setup › Alerts**, Ember tells you through your OS when a session **waits for
   your permission** or **Claude finishes its turn**, but only while Ember is in the
   background, and at most once per session every 15 seconds
 - Works in the browser (it asks for permission once) and in the macOS app (native
@@ -500,7 +501,7 @@ into any session in an embedded terminal.
   example one Claude just wrote)
 
 **Themes**
-- **Settings → Theme…** (the bottom of the left rail) switches the whole app, terminal included: Ember
+- **Setup › Appearance** (or ⌘⇧L for light/dark) switches the whole app, terminal included: Ember
   Dark (default), Ember Light, GitHub Dark and GitHub Light lead the menu; Solarized Dark /
   Light, Dracula, Monokai, Tomorrow Night and Cobalt — the editor themes RStudio users
   know — are under **More themes**. The choice is remembered per browser
@@ -512,7 +513,7 @@ into any session in an embedded terminal.
 
 The dashboard runs on its own, but two features use Claude Code add-ons:
 **graphify** (knowledge graphs in the Output pane) and **/improve** (the end-of-session
-retrospective). **Add-ons** (Settings at the bottom of the left rail, or the sidebar's More…) opens a pane that shows which add-ons from
+retrospective). **Add-ons** (Setup › Add-ons, or the sidebar's More…) opens a pane that shows which add-ons from
 [`addons.json`](addons.json) are installed, with a tickbox for each missing one.
 It also opens by itself at launch while something is missing; tick
 **Don't show at launch** to stop that until the list of missing add-ons changes.
@@ -735,8 +736,8 @@ All of it lives under **? Help** (bottom right) and in the ⌘K palette.
 | Action | How |
 |---|---|
 | Get help as a beginner | **? Help** in the status bar: tour, practice project, simple mode, glossary |
-| Go back to the start page | **E** at the top of the rail opens **Home** |
-| Switch layout | **Layout** in the rail: Home, Tasks, Workspace or All panes; the rail's icons switch a task's screens |
+| Go back to the start page | **Desk** in the top bar (or `g` `d`) |
+| Switch area | The top bar: Desk, Tasks, History, Ledger, Setup; a task's tabs under Tasks |
 | Hide or show the inspector | **Ctrl+0**, or **Hide** in its tab row |
 | Browse a project | Click it in the sidebar; sessions expand underneath |
 | Inspect a session | Click a session — the conversation, context chart and token totals load |
@@ -748,7 +749,7 @@ All of it lives under **? Help** (bottom right) and in the ⌘K palette.
 | Resume a session | Open it → **Resume in terminal** (or ⌘K → Resume) |
 | Show a figure from a session | Have it write into `$CLAUDE_DEVTOOLS_VIZ_DIR` |
 | Comment on a figure | Show it in the **Output** tab → **Comment** → click or drag, type, **Send to Claude** |
-| Change the theme | **Settings → Theme…** at the bottom of the rail |
+| Change the theme | **Setup › Appearance**, or ⌘⇧L for light/dark |
 | Tick off a plan step | Click it in the **Plan** tab — the markdown file is updated |
 | Point the plan pane elsewhere | Use its file picker, or **＋ create `.claude/plan.md`** |
 | Read the last retrospective | **Retrospective** in the Plan header |
@@ -756,7 +757,7 @@ All of it lives under **? Help** (bottom right) and in the ⌘K palette.
 | Expand a preview | Click the preview itself (Esc restores) |
 | Maximize a pane | **⛶** in its header (click again to restore) |
 | Resize panes | Drag the splitters; sizes persist |
-| Quit | **Settings → Quit Ember** at the bottom of the rail (or ⌘Q in the macOS app) |
+| Quit | **Setup › App and privacy → Quit Ember** (or ⌘Q in the macOS app) |
 | Use the browser instead of the app window | ⌘K → **Desktop app: open the browser at launch** (or **Open Ember in your browser** once) |
 | Check for a new version | ⌘K → **Check for updates** |
 

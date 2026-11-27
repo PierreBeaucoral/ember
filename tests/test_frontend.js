@@ -254,17 +254,17 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
     .filter(x => !/^border-radius:1px$/.test(x));
   report("radii use the --r-* tokens", !rawRad.length, rawRad.join(", "));
   report("every theme passes WCAG AA contrast (" + Object.keys(THEMES).length + " themes)", !bad.length, bad.join("; "));
-  // the stylesheet defaults are Ember Dark: keep them in step with the table
-  const gd = THEMES["Ember Dark"], root = slice(":root {", "color-scheme: dark;");
+  // the stylesheet defaults are the default theme (Natural History): keep them in step with the table
+  const gd = THEMES["Natural History"], root = slice(":root {", "color-scheme: dark;");
   const drift = ["bg", "panel", "panel2", "border", "fg", "dim", "accent", "user", "think", "tool",
                  "ok", "err", "termbg", "bar", "addfg", "delfg"].filter(k => !root.includes(`--${k}: ${gd[k]};`))
     .concat(root.includes(`--border-strong: ${gd.borderStrong};`) ? [] : ["border-strong"])
     .concat(root.includes(`--on-err: ${gd.onErr};`) ? [] : ["on-err"]);
-  report(":root defaults match the Ember Dark theme", !drift.length, drift.join(", "));
+  report(":root defaults match the Natural History theme", !drift.length, drift.join(", "));
 }
 
 /* Colours come from the theme tokens: a raw #hex is allowed only in the
-   :root defaults (Ember Dark, kept in step above) and the theme tables. */
+   :root defaults (Natural History, kept in step above) and the theme tables. */
 {
   const rest = html.replace(slice(":root {", "color-scheme: dark;"), "")
                    .replace(slice("const LIGHT_ANSI = {", "const DEFAULT_THEME"), "");
@@ -301,10 +301,10 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
 {
   const getTheme = new Function("localStorage",
     slice("const THEMES = {", "/* Claude Code draws its diffs") + ";return themeName();");
-  report("new users get Ember Dark", getTheme({getItem: () => null}) === "Ember Dark");
-  report("unknown saved theme falls back to Ember Dark", getTheme({getItem: () => "missing"}) === "Ember Dark");
+  report("new users get Natural History", getTheme({getItem: () => null}) === "Natural History");
+  report("unknown saved theme falls back to Natural History", getTheme({getItem: () => "missing"}) === "Natural History");
   for (const name of ["GitHub Dark", "GitHub Light", "Solarized Dark", "Solarized Light",
-                      "Dracula", "Monokai", "Tomorrow Night", "Cobalt", "Ember Light"])
+                      "Dracula", "Monokai", "Tomorrow Night", "Cobalt", "Ember Dark", "Ember Light"])
     report("saved theme preserved: " + name, getTheme({getItem: () => name}) === name);
 }
 
@@ -941,6 +941,83 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
     eq("a tab whose session works", TW.tabWaiting({kind: "claude", sid: "S2", cwd: "/q"}), false);
     eq("a fork tab in a folder where a session waits", TW.tabWaiting({kind: "resume", sid: null, cwd: "/p"}), true);
     eq("a shell never", TW.tabWaiting({kind: "shell", cwd: "/p"}), false);
+  }
+
+  /* desk · p6c */
+  {
+    const F = (0, eval)("(() => {" + slice("// modelFit: the twin of server.py", "const LMX = {")
+      + "; return {modelFit, fitText, fitBadge, lmSizes, lmGB, FIT_SHARE, TIGHT_SHARE, FIT_HEADROOM}; })()");
+    const G = 1024 ** 3, mem = 32 * G;
+    eq("gemma-4-12b fits well on 32 GB", F.modelFit(6773464929, mem), "fits");
+    eq("gpt-oss-20b fits well on 32 GB", F.modelFit(12110000000, mem), "fits");
+    eq("a 30B coder is tight on 32 GB", F.modelFit(17190000000, mem), "tight");
+    eq("gpt-oss-120b is too big on 32 GB", F.modelFit(63390000000, mem), "too big");
+    eq("the fits edge: 14 GB", F.modelFit(14 * G, mem) + "|" + F.modelFit(14 * G + 1, mem), "fits|tight");
+    eq("unknown size or memory: no verdict", F.modelFit(null, mem) === null && F.modelFit(G, null) === null, true);
+    // the twin keeps server.py's thresholds
+    const py = fs.readFileSync(path.join(ROOT, "server.py"), "utf8");
+    const pyv = k => { const m = new RegExp("^" + k + " = (.+)$", "m").exec(py); return m ? (0, eval)(m[1]) : NaN; };
+    eq("model_fit thresholds match server.py", [F.FIT_SHARE, F.TIGHT_SHARE, F.FIT_HEADROOM].join(),
+       [pyv("FIT_SHARE"), pyv("TIGHT_SHARE"), pyv("FIT_HEADROOM")].join());
+    F.lmSizes([{runtime: "lmstudio", id: "qwen/qwen3-coder-30b", size_bytes: 17190000000},
+               {runtime: "ollama", id: "qwen2.5:0.5b", size_bytes: 397821319}], mem);
+    eq("a picker label gets shape and word", F.fitText("lmstudio/qwen/qwen3-coder-30b"), " · ◆ tight");
+    eq("Ollama models too", F.fitText("ollama/qwen2.5:0.5b"), " · ✓ fits well");
+    eq("a hosted model gets nothing", F.fitText("openai/gpt-5"), "");
+    eq("the badge has a class for its glyph", F.fitBadge(63390000000, mem), '<span class="lmfit big">too big</span>');
+    eq("sizes read in GB", F.lmGB(6773464929) + "|" + F.lmGB(32 * G), "6.3 GB|32 GB");
+  }
+
+  /* desk · p5 */
+  {
+    // Tasks › Files re-parents the Workspace pane's explorer and Output folder instead of copying them
+    report("p5: Files is a task screen holding the pane's own #filesview and #vizview",
+           html.includes('<section id="scr-files"') && html.includes('SCREENS.push("files")')
+           && (html.match(/id="filesview"/g) || []).length === 1 && (html.match(/id="vizview"/g) || []).length === 1);
+    report("p5: Runs draws its lanes and keeps the ids its tests use",
+           ["acLanes", "acList", "acDetail", "acExport", "acCompare", "acClaim"].every(id => html.includes(`id="${id}"`)));
+  }
+
+  /* desk · merge: the stylesheet's braces balance (a lost "}" after a merge put every later rule
+     inside a media query, 2026-11-27) */
+  {
+    const css = html.slice(html.indexOf("<style>") + 7, html.indexOf("\n</style>")).replace(/\/\*[\s\S]*?\*\//g, "");
+    report("the stylesheet's braces balance", (css.match(/{/g) || []).length === (css.match(/}/g) || []).length);
+  }
+
+  /* desk · p4 */
+  {
+    // Tasks › Changes: which group of the file list a changed path goes in
+    const { chgKind } = (0, eval)(slice("// pure (tests/test_frontend.js lifts it): which group", "// an output in the centre of Changes")
+      .replace(/^[^\n]*\n/, "") + ";({chgKind})");
+    const eq = (name, got, want) => report(name, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    eq("a script is code", chgKind("R/02_build_panel.R"), "code");
+    eq("a figure is an output", chgKind("figures/event_study.png"), "output");
+    eq("a PDF is an output; a deck stays a file (its diff offers Preview as text and Output review)", chgKind("paper/main.pdf") + chgKind("talk.PPTX"), "outputcode");
+    eq("the live plan is the plan", chgKind(".claude/plan.md"), "plan");
+    eq("Ember's own review copies are not outputs", chgKind(".review/fig.png.reviewed.png"), "code");
+    eq("a plan-like name elsewhere is code", chgKind("docs/planning.md"), "code");
+  }
+
+  /* desk · p3 */
+  // Tasks › Conversation: text on its new washes (your messages: --accent 18% over --panel; the needs-you
+  // card: --wait 9% over --panel) clears WCAG AA in every theme
+  {
+    const THEMES = (0, eval)(slice("const THEMES = {", "const DEFAULT_THEME") + ";THEMES");
+    const lum = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const mix = (a, b, t) => "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t)
+      + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
+    const bad = [];
+    for (const [n, t] of Object.entries(THEMES)) {
+      const you = mix(t.panel, t.accent, 0.18), ask = mix(t.panel, t.wait || t.tool, 0.09);
+      if (ratio(t.fg, you) < 4.5) bad.push(`${n} fg/your-message wash ${ratio(t.fg, you).toFixed(2)}`);
+      if (ratio(t.fg, ask) < 4.5) bad.push(`${n} fg/needs-you card ${ratio(t.fg, ask).toFixed(2)}`);
+    }
+    report("the conversation's washes keep AA text contrast in every theme", !bad.length, bad.join("; "));
+    report("the washes in the stylesheet are the ones checked",
+           html.includes("color-mix(in srgb, var(--accent) 18%, var(--panel))") && html.includes("color-mix(in srgb, var(--wait) 9%, var(--panel))"));
   }
 
   console.log(fails ? `\n${fails} failed` : `\nall passed`);
