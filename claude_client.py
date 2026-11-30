@@ -67,6 +67,7 @@ import threading
 import time
 import uuid
 
+PENDING_WAIT = 60               # s of silence after a result, a message sent now still unanswered: the run ends
 EVENTS_KEPT = 5000              # ponytail: one ring for all runs; per-run rings if many run at once
 PERMISSION_MODE = "dontAsk"     # refuse whatever is not pre-approved: print mode cannot ask
 # Skills and sub-agents in every run, as in the terminal (Pierre, 2026-11-27). The sub-agent tool is
@@ -197,7 +198,7 @@ class Runs:
                                "_stderr": collections.deque(maxlen=50),
                                # send now: messages written and taken in, results so far, stdin state
                                "_io": threading.Lock(), "_fed": threading.Event(), "_sent": 1, "_taken": 0,
-                               "_results": [], "_closed": False}
+                               "_results": [], "_closed": False, "_seen": time.time()}
         self._event("claude/started", {"run": rid, "session": session, "model": model,
                                        "mode": mode, "cwd": cwd})
         threading.Thread(target=self._feed, args=(st, prompt), daemon=True).start()
@@ -269,6 +270,14 @@ class Runs:
         finally:
             st["_fed"].set()
 
+    def _give_up(self, st, n):
+        """No reply to a message sent now since the result before it: close stdin, so the
+        exit ends the run with the answers given (_read's fallback)."""
+        with st["_io"]:
+            if st["status"] == "running" and not st["_closed"] and len(st["_results"]) == n and \
+                    time.time() - st["_seen"] >= PENDING_WAIT - 1:
+                self._close(st)
+
     @staticmethod
     def _close(st):
         """No more messages: Claude Code ends once it has answered (callers hold st["_io"])."""
@@ -302,6 +311,7 @@ class Runs:
             self._event("claude/exited", {"run": rid, "code": code, "stderr_tail": tail})
 
     def _line(self, rid, st, msg):
+        st["_seen"] = time.time()               # Claude Code still says something (see _give_up)
         kind = msg.get("type")
         sub = msg.get("parent_tool_use_id")     # a sub-agent's line: its tools show, its text is not the reply
         if kind == "system" and msg.get("subtype") == "init":
@@ -337,7 +347,11 @@ class Runs:
                     st["_results"].append(msg["result"])
                 st["usage"] = msg.get("usage")
                 if not failed and st["_taken"] < st["_sent"]:
-                    return                      # a message sent now is still to come: its turn follows
+                    # a message sent now is still to come: its turn follows. Never forever: when Claude
+                    # Code says nothing more for PENDING_WAIT s, the run ends with the answers it gave
+                    n = len(st["_results"])
+                    threading.Timer(PENDING_WAIT, self._give_up, args=(st, n)).start()
+                    return
                 self._close(st)
             fields = {"result": "\n\n".join(st["_results"]) or msg.get("result"), "usage": msg.get("usage"),
                       "duration_ms": msg.get("duration_ms")}

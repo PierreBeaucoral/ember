@@ -328,7 +328,11 @@ def test_send_now_joins_codexs_turn_and_its_session_survives_a_restart(page, emb
     page.evaluate(f"openTask('{tid}')")
     page.wait_for_function("() => /now, into Codex/.test($('#tktext').placeholder)", timeout=10000)
     page.locator("#tktext").fill("and BANANA")
-    page.locator("#tktext").press("Control+Enter")
+    if page.evaluate("IS_MAC"):                                        # Claude Code's own chord (macOS only)
+        page.locator("#tktext").press("Control+x")
+        page.locator("#tktext").press("Control+s")
+    else:                                                              # Ctrl+X is Cut elsewhere
+        page.locator("#tktext").press("Control+Enter")
     page.wait_for_function("() => /steer-me please \\+ and BANANA/.test($('#tkconv').textContent)", timeout=15000)
     assert "sent now, into its turn" in page.locator("#tkconv").inner_text()
     th = page.evaluate(f"api('/api/thread?task={tid}')")

@@ -203,13 +203,18 @@ def test_send_now_to_opencode_waits_for_its_turn(agents):
 def fake_graphify(home, monkeypatch):
     """A stand-in for graphify's CLI: each call's folder and argv go to <home>/graphify-ran.txt; a query
     answers one node, an update says it rebuilt. GRAPHIFY_BIN points at it."""
-    binary = home / "bin" / "graphify"
-    binary.parent.mkdir(exist_ok=True)
+    (home / "bin").mkdir(exist_ok=True)
     ran = home / "graphify-ran.txt"
-    binary.write_text(f'#!/bin/sh\necho "$PWD $*" >> "{ran}"\n'
-                      'case "$1" in query) echo "NODE steer_run() [src=server.py loc=L3708]";;\n'
-                      '                  update) echo "Rebuilt: 10 nodes, 2 edges";; esac\n')
-    binary.chmod(0o755)
+    py = home / "bin" / "graphify.py"           # Python, run through a .cmd on Windows (no /bin/sh there)
+    py.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                  f"open({str(ran)!r}, 'a').write(os.getcwd() + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                  "print({'query': 'NODE steer_run() [src=server.py loc=L3708]',\n"
+                  "       'update': 'Rebuilt: 10 nodes, 2 edges'}.get(sys.argv[1], ''))\n")
+    py.chmod(0o755)
+    binary = py
+    if os.name == "nt":
+        binary = home / "bin" / "graphify.cmd"
+        binary.write_text(f'@"{sys.executable}" "{py}" %*\n')
     monkeypatch.setenv("GRAPHIFY_BIN", str(binary))
     return ran
 

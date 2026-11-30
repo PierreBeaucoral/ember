@@ -17,10 +17,11 @@
 
 - **graphify stays current and every agent can ask it.** After a run that could edit code, Ember runs
   `graphify update` on the folder (code only, no AI model, about 5 s on Ember itself), only where Git
-  ignores `graphify-out/`, so it never shows up as the agent's edits. Agents Ember starts get a
-  `graph_query` tool (a bounded `graphify query`), and the folder map mentions it. graphify's update
-  renames communities after their main node when they change (Run `graphify label` to name them again
-  with a model) and backs up the earlier graph in a dated folder of `graphify-out/`.
+  ignores `graphify-out/`, so it never shows up as the agent's edits. The agents you start in a task get
+  a `graph_query` tool (a bounded `graphify query`), and the folder map mentions it. Note: graphify's
+  update renames the communities that changed after their main node (117 of 192 on Ember's own graph),
+  replacing names a model gave them; `graphify label` names them again. It keeps one backup a day in a
+  dated folder of `graphify-out/`.
 
 - **Full screen for PDF review.** **Full screen** in the review bar of a PDF fills the screen with the
   review as it is: page, zoom, comments and pins stay. In a browser tab it uses the browser's full

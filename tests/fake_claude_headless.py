@@ -7,6 +7,7 @@ line to ~/claude-headless-ran.json, then prints stream-json lines: hook noise,
 system/init, a streamed text delta, the assistant text and a result with usage.
 The prompt steers it:
     "steer-me"  a Bash tool_use, then waits up to 10 s for the next message and takes it into this turn
+                ("deaf" too: takes it but never echoes nor answers it)
     "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
     "subagent"  an Agent tool_use whose sub-agent streams text and a Read (parent_tool_use_id set)
     "slow"      sleeps 30 s between lines (for Stop)
@@ -142,6 +143,8 @@ def turn(flags, prompt, inbox):
             more = ""
         if more is None:                        # stdin closed: no more turns either
             inbox.put(None)
+        if more and "deaf" in prompt:         # takes it, never says so, never answers it
+            more = ""
         if more:
             out({"type": "user", "isReplay": True, "session_id": sid, "message": {"role": "user", "content": more}})
             prompt += " + " + more

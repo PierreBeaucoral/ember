@@ -128,7 +128,7 @@ into any session in an embedded terminal.
     it: functions, classes and concepts by community (its age and **Rebuild with /graphify** above
     it). After a run that could edit code, Ember refreshes its code part (`graphify update`, no AI
     model, a few seconds) when Git ignores `graphify-out/`; the semantic part waits for a rebuild.
-    Every agent Ember starts can ask the graph through Ember's `graph_query` tool. Ember's own tabs
+    The agents you start in a task can ask the graph through Ember's `graph_query` tool. Ember's own tabs
     are live and file by file.
 - **Codex** runs through its own App Server (the CLI, or the one inside the ChatGPT app):
   replies stream in, approvals wait for you, a task resumes after a restart. Its sign-in
