@@ -45,6 +45,7 @@ def _redrawn(tmp_path):
     (rv / "fig.png.json").write_text(json.dumps(doc))
     old = time.time() - 60
     os.utime(fig, (old, old))
+    os.utime(rv / "fig.png.json", (old + 30, old + 30))   # pinned before the redraw below, on coarse clocks too (Windows)
     assert srv.redrawn_outputs(str(tmp_path), ttl=0) == []                 # unchanged since the pins
     fig.write_bytes(b"v2")                                                 # the agent redraws it
     assert srv.redrawn_outputs(str(tmp_path), ttl=0) == [str(fig)]

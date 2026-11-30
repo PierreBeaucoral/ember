@@ -1,7 +1,7 @@
 """A stand-in for `claude -p --output-format stream-json --verbose` (Claude Code 2.1.332 shapes).
 
 Reads the prompt from stdin, appends {"argv", "flags", "stdin", "cwd"} as one JSON
-line to $HOME/claude-headless-ran.json, then prints stream-json lines: hook noise,
+line to ~/claude-headless-ran.json, then prints stream-json lines: hook noise,
 system/init, a streamed text delta, the assistant text and a result with usage.
 The prompt steers it:
     "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
@@ -46,7 +46,7 @@ def parse(args):
 def main():
     flags = parse(sys.argv[1:])
     prompt = sys.stdin.read()
-    with open(os.path.join(os.environ["HOME"], "claude-headless-ran.json"), "a") as f:
+    with open(os.path.join(os.path.expanduser("~"), "claude-headless-ran.json"), "a") as f:
         f.write(json.dumps({"argv": sys.argv[1:], "flags": flags, "stdin": prompt, "cwd": os.getcwd(),
                             "no_background": os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")}) + "\n")
     sid = flags.get("--resume") or flags.get("--session-id") or str(uuid.uuid4())

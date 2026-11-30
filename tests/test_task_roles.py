@@ -10,6 +10,7 @@ import pytest
 
 from test_server import srv, fetch, http_server, plan_project, tasks_home  # noqa: F401 (fixtures)
 from test_runs import agents, wait_runs, kinds, TOK  # noqa: F401 (fixtures)
+from test_local_models import fake_lms_bin
 
 
 def test_roles_default_to_claude_lead_and_codex_reviewer_and_take_any_model(agents):
@@ -181,7 +182,8 @@ def lms(agents, monkeypatch, tmp_path):
     """The fake `lms` (tests/fake_lms.py) in place of LM Studio's CLI; its state file."""
     state = tmp_path / "lms.json"
     monkeypatch.setenv("FAKE_LMS_STATE", str(state))
-    monkeypatch.setattr(srv.opencode_client, "find_lms", lambda: str(srv.Path(__file__).resolve().parent / "fake_lms.py"))
+    lms_bin = fake_lms_bin(tmp_path)
+    monkeypatch.setattr(srv.opencode_client, "find_lms", lambda: lms_bin)
     monkeypatch.setattr(srv, "lmstudio_status", lambda: {"installed": True, "running": True})
     srv.LMS_GET.clear()
     return state

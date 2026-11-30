@@ -5,6 +5,7 @@ Run:  python3 -m pytest -q tests/test_ember_mcp.py
 import json
 import os
 import queue
+import socketserver
 import subprocess
 import sys
 import threading
@@ -76,7 +77,8 @@ class FakeEmber:
             def do_POST(self):
                 self.handle_one("POST")
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd = type("Srv", (ThreadingHTTPServer,), {"server_bind": socketserver.TCPServer.server_bind})(  # no reverse DNS
+            ("127.0.0.1", 0), H)
         self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 

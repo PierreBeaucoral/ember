@@ -4,6 +4,8 @@ LM Studio through its `lms` CLI (the fake one, tests/fake_lms.py). Nothing is ev
 Run:  python3 -m pytest -q tests/test_local_models.py
 """
 import json
+import os
+import sys
 
 import pytest
 
@@ -11,6 +13,16 @@ from test_server import srv, fetch, http_server  # noqa: F401 (fixtures)
 from test_runs import TOK
 
 GB = 1024 ** 3
+
+
+def fake_lms_bin(tmp_path):
+    """tests/fake_lms.py as a command `lms`: on Windows a .cmd that runs it, as a .py is no program there."""
+    py = srv.Path(__file__).resolve().parent / "fake_lms.py"
+    if os.name != "nt":
+        return str(py)
+    cmd = tmp_path / "lms.cmd"
+    cmd.write_text(f'@"{sys.executable}" "{py}" %*\n')
+    return str(cmd)
 
 
 def test_fit_thresholds_match_the_approved_advice_on_32_gb():
@@ -35,7 +47,8 @@ def lms(monkeypatch, tmp_path):
         {"modelKey": "google/gemma-4-12b", "sizeBytes": 6_773_464_929},
         {"modelKey": "qwen/qwen3-coder-30b", "sizeBytes": 17_190_000_000}]}))
     monkeypatch.setenv("FAKE_LMS_STATE", str(state))
-    monkeypatch.setattr(srv.opencode_client, "find_lms", lambda: str(srv.Path(__file__).resolve().parent / "fake_lms.py"))
+    lms_bin = fake_lms_bin(tmp_path)
+    monkeypatch.setattr(srv.opencode_client, "find_lms", lambda: lms_bin)
     monkeypatch.setattr(srv.opencode_client, "_get_json", lambda *a, **k: None)
     monkeypatch.setattr(srv, "_HARDWARE", {"chip": "Apple M2 Pro", "ram": 32 * GB, "unified": True, "gpus": [], "mem": 32 * GB})
     srv.LMS_GET.clear()

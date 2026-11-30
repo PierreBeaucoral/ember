@@ -6161,7 +6161,9 @@ async function openTerm(kind, opts = {}){
     info = await r.json();
     if(!r.ok) throw new Error(info.error || r.status);
   }catch(e){
-    term.dispose(); t.container.remove();
+    t.container.remove();
+    // two frames later: WebKit runs xterm's queued render once more, and a disposed one throws
+    requestAnimationFrame(() => requestAnimationFrame(() => term.dispose()));
     const prev = TM.terms.get(TM.active);
     if(prev) prev.container.style.display = "block";   // put back what was showing
     else {

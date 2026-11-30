@@ -15,6 +15,7 @@ import itertools
 import json
 import os
 import queue
+import socketserver
 import sys
 import threading
 import time
@@ -262,7 +263,8 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if sys.argv[1:2] != ["serve"]:
         sys.exit("usage: fake_opencode.py serve --port 0 --hostname 127.0.0.1")
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    # no reverse-DNS getfqdn() at bind: it stalls past the 30 s wait on CI Macs (as server.Server)
+    srv = type("Srv", (ThreadingHTTPServer,), {"server_bind": socketserver.TCPServer.server_bind})(("127.0.0.1", 0), H)
     srv.daemon_threads = True
     parent = os.getppid()                       # die with whoever started us, however it ended
 

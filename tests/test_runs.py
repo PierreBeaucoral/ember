@@ -4,6 +4,7 @@ launching agents (ember_mcp.py's endpoints), against the fake Codex and OpenCode
 Run:  python3 -m pytest -q tests/test_runs.py
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -21,6 +22,8 @@ def agents(monkeypatch, tasks_home, tmp_path):
     """Fake Codex and OpenCode, threads in a temp folder, a clean run table."""
     monkeypatch.setattr(srv, "CODEX", srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]))
     monkeypatch.setattr(srv, "OPENCODE", srv.opencode_client.Server(binary=[sys.executable, str(HERE / "fake_opencode.py")]))
+    monkeypatch.setenv("CODEX_BIN", str(HERE / "fake_codex.py"))          # "installed" without a real one (CI)
+    monkeypatch.setenv("OPENCODE_BIN", str(HERE / "fake_opencode.py"))
     monkeypatch.setattr(srv, "THREADS_DIR", tmp_path / "threads")
     monkeypatch.setattr(srv, "_codex_inst", {"t": 0, "v": (None, None)})
     monkeypatch.setattr(srv, "local_agent_note", lambda: "")
@@ -292,7 +295,7 @@ def test_claude_runs_headless_read_only_and_resumes(agents, monkeypatch):
     a = srv.start_run(t["id"], "claude", "say hi", model="haiku")
     wait_runs(t["id"], 1)
     ra = srv.RUNS[a["id"]]
-    assert ra["status"] == "done" and ra["result"] and ra["where"] == "hosted"
+    assert ra["status"] == "done" and ra["result"] and ra["where"] == "hosted", ra.get("error")
     ran = [json.loads(x) for x in (agents.parent / "claude-headless-ran.json").read_text().splitlines()] \
         if (agents.parent / "claude-headless-ran.json").exists() else None
     b = srv.start_run(t["id"], "claude", "and again", model="haiku")
@@ -332,7 +335,8 @@ def test_terminals_get_embers_tools_when_ember_serves(monkeypatch, tmp_path):
         cfg = json.loads(srv.Path(a[a.index("--mcp-config") + 1]).read_text())["mcpServers"]["ember"]
         assert cfg["env"]["EMBER_RUN_TOKEN"] == srv.RUN_TOKEN and cfg["env"]["EMBER_CALLER"] == "claude"
         assert cfg["env"]["EMBER_CWD"] == str(tmp_path) and cfg["args"][0].endswith("ember_mcp.py")
-        assert oct(srv.Path(a[a.index("--mcp-config") + 1]).stat().st_mode & 0o777) == "0o600"   # it holds a token
+        if os.name != "nt":                                              # Windows: ACLs, no mode bits
+            assert oct(srv.Path(a[a.index("--mcp-config") + 1]).stat().st_mode & 0o777) == "0o600"   # it holds a token
         srv.start_term("codex", str(tmp_path))
         c = [x for x in seen["argv"] if x.startswith("mcp_servers.ember.")]
         assert any(x.startswith("mcp_servers.ember.env={EMBER_URL = ") for x in c)

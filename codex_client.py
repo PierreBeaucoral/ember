@@ -97,7 +97,7 @@ class AppServer:
             self.proc = subprocess.Popen(
                 cmd + ["app-server", "--listen", "stdio://"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                env=self.env, bufsize=0,
+                env=self.env,     # buffered: unbuffered pipes read a line one byte per syscall (slow on Windows)
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             proc = self.proc
             threading.Thread(target=self._read, args=(proc,), daemon=True).start()

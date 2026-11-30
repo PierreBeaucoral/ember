@@ -495,7 +495,8 @@ def test_logs_and_reports_do_not_document_every_file(tmp_path):
     (".r", "file.path(" * 10_000 + '"a"' + ")" * 10_000),
     (".r", "x <- here(" * 20_000),
     (".css", "url(" * 50_000),
-])
+], ids=["py-spaces", "py-newlines", "r-here", "r-file-path", "r-assign-here", "css-url"])   # short ids:
+# pytest puts the id in PYTEST_CURRENT_TEST, and Windows refuses env values over 32767 chars
 def test_hostile_files_parse_in_linear_time(suffix, source):
     """A 200 KB file written to stall the indexer parses in well under a second (referee 2026-11-27 M1)."""
     import time

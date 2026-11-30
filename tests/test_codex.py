@@ -28,9 +28,11 @@ def codex():
 def wait_for(s, method, since=0, timeout=5):
     end = time.time() + timeout
     while time.time() < end:
-        for e in s.events_since(since, wait=0.2)["events"]:
+        r = s.events_since(since, wait=0.2)
+        for e in r["events"]:
             if e["method"] == method:
                 return e
+        since = r["seq"]                                  # then wait for new ones, not spin on the old
     raise AssertionError("no " + method)
 
 

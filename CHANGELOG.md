@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Codex replies arrive faster after an approval.** Ember read Codex's output one byte per system call;
+  after you answered an approval, the burst that ends the turn could arrive late (on Windows, seconds:
+  the likely cause of two CI failures there, diagnosed by Codex; to be confirmed by the next CI run).
+  The pipe is buffered now; on this Mac the approval test went from 0.9 s to 0.3 s.
+
+- **A terminal that fails to start no longer raises an error in Safari's engine.** The empty terminal was
+  closed while it still had a frame to draw.
+
+- **CI fixes, awaiting the next run.** The tests used the Codex, OpenCode and LM Studio installed
+  on the Mac they ran on; they now use the fakes everywhere. The fake servers skip a reverse-DNS lookup that
+  stalled GitHub's Mac runners past OpenCode's 30 s start-up wait. On Windows, the fake `lms` runs through a
+  `.cmd`, the fake `claude` finds your home without `HOME`, and six graph tests have short names instead
+  of 200 KB ones. Linux tests Python 3.9 on Ubuntu 24.04, as Ubuntu 26.04 has no 3.9. The Windows 3.9
+  job's report was cut off, so its errors are not diagnosed yet.
+
 - **Claude Code in the chat works as in the terminal: your skills and sub-agents.** Every Claude Code run
   Ember starts (the task chat, a council, a chair, a reviewer) can load your skills (`/review`, `/write`…)
   and dispatch your agents (writer-critic, coder, explorer…); typing `/review note.md` in the chat starts

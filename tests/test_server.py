@@ -21,7 +21,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -359,7 +358,7 @@ def http_server(tmp_path_factory):
                   [rec_user("hello"), rec_assistant([{"type": "text", "text": "hi"}])])
     srv.Handler.root = root
     srv.SERVER_TOKEN = "a" * 48
-    server = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+    server = srv.Server(("127.0.0.1", 0), srv.Handler)     # no reverse DNS at bind (slow on CI Macs)
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     yield f"http://127.0.0.1:{server.server_address[1]}"
@@ -3652,6 +3651,7 @@ def test_every_provider_meets_the_same_contract(pid, tasks_home, tmp_path, monke
     elif pid == "codex":
         root = None
         monkeypatch.setattr(srv, "CODEX", srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]))
+        monkeypatch.setenv("CODEX_BIN", str(HERE / "fake_codex.py"))      # found() without a real Codex (CI)
         sid = srv.CODEX.start_thread(cwd, "hello")["thread"]["id"]
     else:
         root = None
