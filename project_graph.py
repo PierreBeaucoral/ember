@@ -511,7 +511,8 @@ _MD_LINK = re.compile(
 )
 _HTML_LINK = re.compile(rf"(?<![\w:-])(?:src|href)\s*=\s*({_QUOTED}|[^\s>]+)", re.IGNORECASE)
 _DOC_WORD = re.compile(r"`([^`\n]+)`|(?<![\w./:@%+-])([\w./@%+-]+)")
-_CSS_TARGET = rf"({_QUOTED}|[^\s)]{{1,1000}})"     # bounded: a run of unclosed url( stays linear
+# bounded, and no "(" (never in an unquoted CSS url): a run of unclosed url( fails at the next one, linear
+_CSS_TARGET = rf"({_QUOTED}|[^\s()]{{1,1000}})"
 _CSS_LINK = re.compile(
     rf"@import\s+(?:url\(\s*{_CSS_TARGET}\s*\)|({_QUOTED}))|url\(\s*{_CSS_TARGET}\s*\)",
     re.IGNORECASE,

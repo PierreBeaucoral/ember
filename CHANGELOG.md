@@ -43,12 +43,15 @@
 - **A terminal that fails to start no longer raises an error in Safari's engine.** The empty terminal was
   closed while it still had a frame to draw.
 
-- **CI fixes, awaiting the next run.** The tests used the Codex, OpenCode and LM Studio installed
+- **CI fixes.** The tests used the Codex, OpenCode and LM Studio installed
   on the Mac they ran on; they now use the fakes everywhere. The fake servers skip a reverse-DNS lookup that
-  stalled GitHub's Mac runners past OpenCode's 30 s start-up wait. On Windows, the fake `lms` runs through a
-  `.cmd`, the fake `claude` finds your home without `HOME`, and six graph tests have short names instead
-  of 200 KB ones. Linux tests Python 3.9 on Ubuntu 24.04, as Ubuntu 26.04 has no 3.9. The Windows 3.9
-  job's report was cut off, so its errors are not diagnosed yet.
+  stalled GitHub's Mac runners past OpenCode's 30 s start-up wait (macOS jobs: 13 min → 1 min). On Windows,
+  the fake `lms` runs through a `.cmd`, the fake `claude` finds the test's home, and six graph tests have
+  short names instead of 200 KB ones (that was what crashed the Windows 3.9 job). Linux tests Python 3.9 on
+  Ubuntu 24.04, as Ubuntu 26.04 has no 3.9.
+
+- **The file graph reads a CSS file with thousands of `url(` 100 times faster** (1.3 s → 0.01 s for 200 KB):
+  an unquoted CSS url cannot hold `(`, so a run of unclosed ones no longer rescans 1,000 characters each.
 
 - **Claude Code in the chat works as in the terminal: your skills and sub-agents.** Every Claude Code run
   Ember starts (the task chat, a council, a chair, a reviewer) can load your skills (`/review`, `/write`…)

@@ -74,7 +74,7 @@ def main():
 
 
 def turn(flags, prompt, inbox):
-    with open(os.path.join(os.path.expanduser("~"), "claude-headless-ran.json"), "a") as f:
+    with open(os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), "claude-headless-ran.json"), "a") as f:
         f.write(json.dumps({"argv": sys.argv[1:], "flags": flags, "stdin": prompt, "cwd": os.getcwd(),
                             "no_background": os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")}) + "\n")
     sid = flags.get("--resume") or flags.get("--session-id") or str(uuid.uuid4())

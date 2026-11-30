@@ -201,8 +201,8 @@ def test_events_since_filters_by_run_and_resets(runs, tmp_path):
     assert small.events_since(3)["reset"] is False
 
 
-def test_a_message_sent_now_joins_the_turn_and_a_late_one_is_refused(runs):
-    out = runs.start("/tmp", "steer-me please", mode="edit")
+def test_a_message_sent_now_joins_the_turn_and_a_late_one_is_refused(runs, tmp_path):
+    out = runs.start(str(tmp_path), "steer-me please", mode="edit")
     wait_for(runs, "claude/tool", out["id"])
     runs.steer(out["id"], "and BANANA")
     done = wait_for(runs, "claude/done", out["id"])
@@ -213,11 +213,11 @@ def test_a_message_sent_now_joins_the_turn_and_a_late_one_is_refused(runs):
         runs.steer(out["id"], "too late")
 
 
-def test_a_message_never_taken_in_cannot_keep_the_run_open(runs, monkeypatch):
+def test_a_message_never_taken_in_cannot_keep_the_run_open(runs, monkeypatch, tmp_path):
     """Claude Code that never echoes a message sent now: after PENDING_WAIT s of silence the run
     ends with the answer it gave, instead of running forever."""
     monkeypatch.setattr(cc, "PENDING_WAIT", 1)
-    out = runs.start("/tmp", "steer-me deaf", mode="edit")
+    out = runs.start(str(tmp_path), "steer-me deaf", mode="edit")
     wait_for(runs, "claude/tool", out["id"])
     runs.steer(out["id"], "unheard")
     done = wait_for(runs, "claude/done", out["id"], timeout=15)
