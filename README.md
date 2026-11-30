@@ -162,7 +162,9 @@ into any session in an embedded terminal.
 - **To:** opens **Send to**: tick Claude Code, Codex and/or OpenCode, pick each one's model,
   and choose **Can edit files** or read-only. Or type `@claude`, `@codex`, `@opencode`,
   `@local` (OpenCode with a model on this computer), `@council` or `@codex:<model>` in one
-  message. Asking the same agent and model again continues its session.
+  message. Asking the same agent and model again continues its session, after an Ember restart
+  too (`opus` and the default count as the model Claude Code reported). A session that cannot
+  continue (its transcript is gone) starts once more, fresh, with the conversation so far.
 - Each answer is a card: agent · model · local or hosted · read-only or can edit · asked by
   you or by an agent. Stop, approvals and **Send on…** (pass the answer to another agent) are
   on the card.

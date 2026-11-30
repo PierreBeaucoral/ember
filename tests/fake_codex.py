@@ -116,6 +116,8 @@ def handle(msg):
         res = {"thread": thread_obj(t)}
         note("thread/started", thread=thread_obj(t))
     elif m == "thread/resume":
+        if p["threadId"] not in threads:        # this Codex never had it (its store was wiped)
+            return send({"id": rid, "error": {"code": -32600, "message": "no rollout found for thread"}})
         threads[p["threadId"]]["loaded"] = True
         threads[p["threadId"]]["ember"] = {k: p.get(k) for k in ("developerInstructions", "config")}
         res = {"thread": thread_obj(threads[p["threadId"]])}

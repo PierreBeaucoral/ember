@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **An agent's session survives an Ember restart.** Ember looked for the session to continue only in
+  memory, so quitting Ember (or picking `opus` where the default had run) started the next message in a
+  new session that got only a summary of the chat. The session is now saved in the task's conversation
+  when the run starts; `opus` continues a run that reported `claude-opus-…`, and the default continues
+  the model the default reported (Claude only: Codex and OpenCode names stay exact). A Claude session
+  whose transcript is gone, or a Codex thread its server lost, starts once more, fresh, with the whole
+  conversation, and the chat says so. Read-only and editing runs still keep separate sessions.
+
 - **Codex replies arrive faster after an approval.** Ember read Codex's output one byte per system call;
   after you answered an approval, the burst that ends the turn could arrive late (on Windows, seconds:
   the likely cause of two CI failures there, diagnosed by Codex; to be confirmed by the next CI run).

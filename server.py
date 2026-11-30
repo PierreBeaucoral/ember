@@ -3236,6 +3236,47 @@ def thread_context(task_id, prompt, after=None):
             "What was said before this message:\n\n" + text)
 
 
+def same_model(agent, want, prev_model, prev_ran, default_ran):
+    """Whether a run on `want` continues an earlier one on `prev_model` (which reported `prev_ran`).
+    Claude only, aliases count: "opus" continues a run that reported claude-opus-…, and "" (the
+    default) one whose reported model is what the task's default runs reported. Codex and OpenCode
+    names stay exact ("gpt-6" is not "gpt-6.2-sol")."""
+    if want == prev_model:
+        return True
+    if agent != "claude" or not prev_ran:
+        return False
+    if want:
+        return want.lower() in prev_ran.lower()
+    return bool(default_ran) and prev_ran == default_ran
+
+
+def session_to_continue(task_id, agent, model, mode, cwd, by, role):
+    """The newest earlier run whose agent session this one continues, from the task's saved thread (so
+    an Ember restart keeps it): same agent and model, mode, folder, role, and started by the person or
+    not alike. {"id", "session", "restored"} or None. A Claude session whose transcript is gone
+    starts fresh."""
+    entries = thread_read(task_id)
+    sessions = {e.get("run"): e.get("session") for e in entries if e.get("kind") == "session"}
+    ran = {e.get("run"): e.get("ran_model") for e in entries if e.get("kind") == "reply"}
+    default_ran = next((ran.get(e.get("run")) for e in reversed(entries) if e.get("kind") == "run"
+                        and e.get("agent") == agent and not e.get("model") and ran.get(e.get("run"))), None)
+    for e in reversed(entries):
+        rid = e.get("run")
+        if (e.get("kind") != "run" or e.get("agent") != agent or e.get("mode") != mode or e.get("council")
+                or e.get("cwd") != cwd or (e.get("by") == "you") != (by == "you") or e.get("role") != role
+                or not sessions.get(rid) or not same_model(agent, model, e.get("model") or "", ran.get(rid), default_ran)):
+            continue
+        live = RUNS.get(rid)
+        if live and live["status"] in ("running", "asking"):
+            continue                        # still answering: not a session to write into
+        if agent == "claude":
+            pdir = project_dir_for_cwd(CLAUDE_ROOT, cwd)
+            if not pdir or not (pdir / f"{sessions[rid]}.jsonl").is_file():
+                return None                 # its transcript is gone: a fresh session, with the whole chat
+        return {"id": rid, "session": sessions[rid], "restored": live is None}
+    return None
+
+
 def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=None, role=None,
               context="", continue_run=True, cwd=None, approved=False, loop=None, revision=None, turn=None):
     """Start (or continue) one run on a task and return its public state. The
@@ -3262,18 +3303,13 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
     with RUNS_COND:
         if by != "you" and sum(1 for r in RUNS.values() if r["by"] != "you" and r["status"] == "running") >= AGENT_RUN_LIMIT:
             raise RuntimeError(f"at most {AGENT_RUN_LIMIT} runs started by agents at once: wait for one to finish")
-    prev = None
-    if continue_run and not council:
-        prev = next((r for r in reversed(list(RUNS.values())) if r["task"] == task_id and r["agent"] == agent
-                     and r["model"] == model and r["mode"] == mode and r.get("session")
-                     and r["status"] in ("done", "failed", "stopped") and not r.get("council")
-                     and r.get("cwd") == cwd and (r["by"] == "you") == (by == "you")
-                     and r.get("role") == role), None)
+    prev = session_to_continue(task_id, agent, model, mode, cwd, by, role) if continue_run and not council else None
     rid = uuid.uuid4().hex[:10]
     r = {"id": rid, "task": task_id, "agent": agent, "model": model, "where": run_where(agent, model, cwd),
          "mode": mode, "by": by, "council": council, "role": role, "status": "running", "started": time.time(),
          "ended": None, "result": None, "error": None, "live": "", "steps": [], "session": prev and prev["session"],
-         "usage": None, "continues": prev and prev["id"], "cwd": cwd, "prompt": prompt, "context": context}
+         "usage": None, "continues": prev and prev["id"], "cwd": cwd, "prompt": prompt, "context": context,
+         "base_context": context, "restored": bool(prev and prev.get("restored"))}
     if loop:                                # set before the run starts: a fast agent can end before start_run returns
         r["loop"] = loop
     if revision:
@@ -3372,6 +3408,19 @@ def turns_after_run(r):
     turns_next(r["task"])
 
 
+def run_fresh(r, why):
+    """Once: the same run in a new agent session, with the whole conversation, when the session saved
+    before an Ember restart would not continue (its transcript or thread is gone)."""
+    r.update(session=None, continues=None, restored=False, steps=[], live="", handle=None, launching=True)
+    convo = thread_context(r["task"], r["prompt"]) if r.get("role") is None else ""
+    r["context"] = "\n\n".join(x for x in (r.get("base_context") or "", convo) if x)
+    r["sent"] = "\n\n".join(x for x in (r["context"], run_prompt_note(r), r["prompt"]) if x)
+    thread_add(r["task"], {"kind": "note", "run": r["id"],
+                           "text": f"{tkname(r['agent'])} could not continue its earlier session ({str(why)[:200]}); "
+                                   "it starts a new one with the conversation so far."})
+    run_launch(r)
+
+
 def run_launch(r):
     """Hand the run to its agent, then follow it on a thread of its own."""
     try:
@@ -3416,9 +3465,15 @@ def run_launch(r):
             r["handle"], r["session"] = out["id"], out["session"]
     except Exception as e:                  # a run that could not start ends at once, with why
         r.pop("launching", None)
+        if r.get("restored"):               # the session from before a restart would not continue
+            return run_fresh(r, f"{type(e).__name__}: {e}")
         run_end(r, "failed", error=f"{type(e).__name__}: {e}")
         return
     threading.Thread(target=run_follow, args=(r,), daemon=True).start()
+    try:                                    # in the thread log: a later run continues it, after a restart too
+        thread_add(r["task"], {"kind": "session", "run": r["id"], "agent": r["agent"], "session": str(r["session"])})
+    except (OSError, ValueError) as e:
+        LOG.warning("session of run %s not recorded: %s", r["id"], e)
     try:
         task_put({"id": r["task"], "link": {"provider": r["agent"], "id": str(r["session"]),
                                             "root": codex().info.get("codexHome") if r["agent"] == "codex" and codex().info else "",
@@ -3612,10 +3667,19 @@ def run_follow(r):
                     elif m == "claude/stopped":
                         return run_end(r, "stopped")
                     elif m == "claude/exited":
+                        if r.get("restored") and not r["steps"] and not r["live"]:
+                            return run_fresh(r, f"Claude Code exited ({p.get('code')})")
                         return run_end(r, "failed", error=f"Claude Code exited ({p.get('code')}): {p.get('stderr_tail') or ''}"[:400])
                 runs_bump()
     except Exception as e:
         run_end(r, "failed", error=f"{type(e).__name__}: {e}")
+
+
+def run_ran_model(r):
+    """The model the agent reported running ("claude-opus-5-5" for "opus" or ""), else the one asked for."""
+    if r["agent"] == "claude" and r.get("handle") and CLAUDE_RUNS is not None:
+        return (CLAUDE_RUNS.runs.get(r["handle"]) or {}).get("model") or r["model"]
+    return r.get("ran_model") or r["model"]
 
 
 def run_end(r, status, result=None, error=None):
@@ -3627,7 +3691,7 @@ def run_end(r, status, result=None, error=None):
     try:
         thread_add(r["task"], {"kind": "reply", "run": r["id"], "agent": r["agent"], "model": r["model"],
                                "where": r["where"], "status": status, "text": r["result"], "error": error,
-                               "steps": r["steps"][-200:], "usage": r.get("usage"),
+                               "steps": r["steps"][-200:], "usage": r.get("usage"), "ran_model": run_ran_model(r),
                                "elapsed": round(r["ended"] - r["started"], 1)})
     except Exception:                       # the queue must never stay busy because a write failed
         LOG.error("reply of run %s not written\n%s", r["id"], traceback.format_exc())

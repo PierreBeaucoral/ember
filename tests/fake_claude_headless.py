@@ -52,6 +52,13 @@ def main():
     sid = flags.get("--resume") or flags.get("--session-id") or str(uuid.uuid4())
     model = {"haiku": "claude-haiku-5-5"}.get(flags.get("--model"), flags.get("--model") or "claude-fake-1")
     slow = "slow" in prompt
+    if os.environ.get("CLAUDE_CONFIG_DIR"):     # a transcript where Claude Code keeps it (tests' own folder only)
+        import re
+        d = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, sid + ".jsonl"), "a") as f:
+            f.write(json.dumps({"type": "user", "sessionId": sid, "cwd": os.getcwd(),
+                                "message": {"role": "user", "content": prompt}}) + "\n")
 
     def out(msg):
         sys.stdout.write((msg if isinstance(msg, str) else json.dumps(msg)) + "\n")

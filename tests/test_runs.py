@@ -91,6 +91,66 @@ def test_a_follow_up_continues_the_same_agents_session(agents):
     assert srv.RUNS[b["id"]]["result"] == "echo: " + srv.RUNS[b["id"]]["sent"]
 
 
+def restart_ember():
+    """What an Ember restart forgets: every run in memory (the thread log stays)."""
+    srv.RUNS.clear()
+
+
+def test_after_an_ember_restart_a_follow_up_continues_the_same_session(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "first", "to": []})
+    a = srv.start_run(t["id"], "codex", "first", model="gpt-x")
+    (ra,) = wait_runs(t["id"], 1)
+    restart_ember()
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "second", "to": []})
+    b = srv.start_run(t["id"], "codex", "second", model="gpt-x")
+    (rb,) = wait_runs(t["id"], 1)
+    assert rb["session"] == ra["session"] and b["continues"] == a["id"] and srv.RUNS[b["id"]]["restored"]
+    assert "first" not in srv.RUNS[b["id"]]["context"]               # the session has it: not sent again
+    c = srv.start_run(t["id"], "codex", "third", model="gpt")         # Codex names stay exact
+    assert c["continues"] is None
+    wait_runs(t["id"], 2)
+
+
+def test_a_session_codex_lost_starts_fresh_once_with_the_whole_chat(agents, monkeypatch):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "first", "to": []})
+    srv.start_run(t["id"], "codex", "first", model="gpt-x")
+    (ra,) = wait_runs(t["id"], 1)
+    restart_ember()
+    srv.CODEX.close()                                                   # a new Codex that never saw the thread
+    monkeypatch.setattr(srv, "CODEX", srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]))
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "second", "to": []})
+    b = srv.start_run(t["id"], "codex", "second", model="gpt-x")
+    (rb,) = wait_runs(t["id"], 1)
+    assert rb["status"] == "done" and rb["session"] != ra["session"]
+    assert "You (the person): first" in srv.RUNS[b["id"]]["context"]  # fresh: the conversation so far
+    assert any(e["kind"] == "note" and "could not continue" in e["text"] for e in srv.thread_read(t["id"]))
+
+
+def test_claude_aliases_continue_and_a_gone_transcript_starts_fresh(agents, monkeypatch):
+    import claude_client
+    home = agents.parent
+    monkeypatch.setattr(srv, "CLAUDE_ROOT", home / "claude-root")
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")],
+                        env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "claude-root"))))
+    monkeypatch.setattr(srv, "SERVER_PORT", 1)
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.start_run(t["id"], "claude", "hello", mode="edit")             # the default model: reports claude-fake-1
+    (ra,) = wait_runs(t["id"], 1)
+    restart_ember()
+    b = srv.start_run(t["id"], "claude", "again", model="fake", mode="edit")   # an alias of what it ran
+    wait_runs(t["id"], 1)
+    assert srv.RUNS[b["id"]]["session"] == ra["session"] and b["continues"] == ra["id"]
+    for f in (home / "claude-root" / "projects").rglob(ra["session"] + ".jsonl"):
+        f.unlink()                                                      # Claude Code's transcript is gone
+    restart_ember()
+    c = srv.start_run(t["id"], "claude", "third", model="fake", mode="edit")
+    wait_runs(t["id"], 1)
+    assert c["continues"] is None and srv.RUNS[c["id"]]["session"] != ra["session"]
+    srv.CLAUDE_RUNS.close()
+
+
 def test_a_council_answers_independently_then_the_chair_synthesizes(agents):
     t = srv.task_put({"cwd": str(agents), "brief": "x"})
     out = srv.start_council(t["id"], "which is faster?", [{"agent": "codex", "model": "gpt-x"},
@@ -289,15 +349,17 @@ def test_stop_and_bad_requests(agents):
 
 def test_claude_runs_headless_read_only_and_resumes(agents, monkeypatch):
     import claude_client
-    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")]))
+    home = agents.parent                   # the fake's own home and Claude config: never the person's
+    monkeypatch.setattr(srv, "CLAUDE_ROOT", home / "claude-root")
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")],
+                        env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "claude-root"))))
     monkeypatch.setattr(srv, "SERVER_PORT", 1)
     t = srv.task_put({"cwd": str(agents), "brief": "x"})
     a = srv.start_run(t["id"], "claude", "say hi", model="haiku")
     wait_runs(t["id"], 1)
     ra = srv.RUNS[a["id"]]
     assert ra["status"] == "done" and ra["result"] and ra["where"] == "hosted", ra.get("error")
-    ran = [json.loads(x) for x in (agents.parent / "claude-headless-ran.json").read_text().splitlines()] \
-        if (agents.parent / "claude-headless-ran.json").exists() else None
+    ran = [json.loads(x) for x in (home / "claude-headless-ran.json").read_text().splitlines()]
     b = srv.start_run(t["id"], "claude", "and again", model="haiku")
     wait_runs(t["id"], 2)
     assert srv.RUNS[b["id"]]["session"] == ra["session"]                  # --resume: the same Claude session
@@ -305,7 +367,7 @@ def test_claude_runs_headless_read_only_and_resumes(agents, monkeypatch):
                       chair={"agent": "codex"})
     runs = wait_runs(t["id"], 5)
     assert any(r["agent"] == "claude" and r["role"] == "member" and "VERDICT" in (r["result"] or "") for r in runs)
-    assert ran is None or isinstance(ran, list)
+    assert ran and ran[0]["flags"].get("--model") == "haiku"
     srv.CLAUDE_RUNS.close()
 
 
