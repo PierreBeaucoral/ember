@@ -3197,8 +3197,11 @@ def thread_context(task_id, prompt, after=None):
     entries = thread_read(task_id)
     if after:   # from that run's start, minus its own reply: the reply can land after the next message
         i = next((n for n, e in enumerate(entries) if e.get("kind") == "run" and e.get("run") == after), None)
-        entries = [e for e in (entries[i + 1:] if i is not None else entries)
-                   if not (e.get("kind") == "reply" and e.get("run") == after)]
+        rest = entries[i + 1:] if i is not None else entries
+        answered = any(e.get("kind") == "reply" and e.get("run") == after and e.get("status") == "done" for e in rest)
+        entries = [e for e in rest
+                   if not (e.get("kind") == "reply" and e.get("run") == after)
+                   and not (answered and e.get("steer") == after)]   # sent into that run and it answered: its session has it
     while entries and entries[-1].get("kind") in ("council", "loop"):
         entries = entries[:-1]              # the council/loop start
     k = next((n for n in range(len(entries) - 1, -1, -1) if entries[n].get("kind") == "message"
@@ -3318,6 +3321,8 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
         r["qturn"] = turn
     if role is None and not council:        # one conversation, for the person's own runs only
         convo = thread_context(task_id, prompt, after=prev and prev["id"])
+        if prev is None:                    # a fresh session knows nothing of the folder: Ember's map of it
+            convo = "\n\n".join(x for x in (convo, project_map(cwd, task_id)) if x)
         r["context"] = context = "\n\n".join(x for x in (context, convo) if x)
     note = run_prompt_note(r)
     r["sent"] = "\n\n".join(x for x in (context, note, prompt) if x)
@@ -3413,6 +3418,8 @@ def run_fresh(r, why):
     before an Ember restart would not continue (its transcript or thread is gone)."""
     r.update(session=None, continues=None, restored=False, steps=[], live="", handle=None, launching=True)
     convo = thread_context(r["task"], r["prompt"]) if r.get("role") is None else ""
+    if r.get("role") is None:               # fresh again: the map of the folder too
+        convo = "\n\n".join(x for x in (convo, project_map(r["cwd"], r["task"])) if x)
     r["context"] = "\n\n".join(x for x in (r.get("base_context") or "", convo) if x)
     r["sent"] = "\n\n".join(x for x in (r["context"], run_prompt_note(r), r["prompt"]) if x)
     thread_add(r["task"], {"kind": "note", "run": r["id"],
@@ -3697,11 +3704,49 @@ def run_end(r, status, result=None, error=None):
         LOG.error("reply of run %s not written\n%s", r["id"], traceback.format_exc())
     finally:
         r.pop("ending", None)
-    for hook in (council_changeset, council_progress, loop_progress, versions_after_run, turns_after_run):
+    for hook in (council_changeset, council_progress, loop_progress, versions_after_run, graphify_after_run,
+                 turns_after_run):
         try:
             hook(r)
         except Exception:
             LOG.error("after run %s\n%s", r["id"], traceback.format_exc())
+
+
+def steer_run(task_id, text, agent=None):
+    """The person's "send now" (Claude Code's Ctrl+X Ctrl+S): the message joins the turn Claude Code or
+    Codex is working on for them. When no such turn runs any more (it just answered, or OpenCode, which
+    cannot take one mid-turn), it is sent as the next turn instead, to the same agent: never lost.
+    {"run": id} when it joined a turn, else send_turns' answer plus "why"."""
+    t = task_get(task_id)
+    text = str(text or "").strip()
+    if not text:
+        raise ValueError("an empty message")
+    mine = [r for r in list(RUNS.values()) if r["task"] == t["id"] and r["by"] == "you" and not r.get("council")
+            and not r.get("loop") and (not agent or r["agent"] == agent)]
+    r = next((x for x in reversed(mine) if x["status"] == "running" and not x.get("launching")), None)
+    why = "no agent is working on your message now"
+    if r:
+        try:
+            if r["agent"] == "claude" and r.get("handle"):
+                claude_runs().steer(r["handle"], text)
+            elif r["agent"] == "codex" and r.get("turn"):
+                try:
+                    codex().steer(r["session"], r["turn"], text)
+                except codex_client.RpcError as e:      # the turn ended, or a Codex without turn/steer
+                    raise ValueError(str(e)) from e
+            else:
+                raise ValueError(f"{tkname(r['agent'])} takes a new message only between turns")
+            thread_add(t["id"], {"kind": "message", "from": "you", "text": text, "steer": r["id"],
+                                 "to": [{"agent": r["agent"], "model": r["model"]}]})
+            return {"run": r["id"]}
+        except ValueError as e:
+            why = str(e)
+    last = r or (mine[-1] if mine else None)
+    target = ({"agent": last["agent"], "model": last["model"], "mode": last["mode"]} if last
+              else dict(task_roles(t)["lead"], mode="edit"))
+    thread_add(t["id"], {"kind": "message", "from": "you", "text": text,
+                         "to": [{"agent": target["agent"], "model": target["model"]}]})
+    return dict(send_turns(t["id"], text, [target]), why=why)
 
 
 def stop_run(rid):
@@ -4163,6 +4208,7 @@ def worktree_apply(task_id, rid):
                               else "git apply failed: ") + msg)
     thread_add(t["id"], {"kind": "worktree", "action": "applied", "run": rid, "revision": e["revision"],
                          "files": e.get("files") or [], "cwd": where})
+    graphify_refresh(where)                 # code changed in the folder: its graphify graph, when it has one
     return {"ok": True, "files": e.get("files") or []}
 
 
@@ -4436,6 +4482,12 @@ def mcp_check(body):
     thread_add(t["id"], {"kind": "check", "command": cmd, "exit": code, "output": out, "by": caller,
                          "elapsed": round(time.time() - t0, 1), "verified": "ember"})
     return {"command": cmd, "exit": code, "output": out}
+
+
+def mcp_graph_query(body):
+    """ember_mcp.py's graph_query: graphify's bounded answer from the folder's own knowledge graph."""
+    cwd = str(safe_home_path(body.get("cwd") or str(Path.home())))
+    return {"answer": graphify_query(cwd, body.get("question"), body.get("budget") or 1500)}
 
 
 def mcp_task(body):
@@ -6712,6 +6764,191 @@ def graph_view(cwd, task="", scope="project"):
     return g
 
 
+# --- Ember's map for a run that starts fresh, and graphify ----------------------
+# A run that continues a session knows the folder from its earlier turns; a fresh one (a new task,
+# a hand-over, a session that would not resume) would spend its first minutes locating files. Ember's
+# own index already has the shape of the folder (graph_view, built without running project code), so
+# the fresh run gets a bounded map of it: what changed and what each file touches, or the entry
+# points when the folder is clean, and the tests.
+MAP_MAX_SEEDS, MAP_MAX_LINKS, MAP_MAX_TESTS, MAP_MAX_CHARS = 20, 8, 12, 2400
+MAP_REL = {"imports": "imports", "sources": "sources", "references": "references", "tests": "tested by",
+           "produces": "produces"}          # "documents" (prose that mentions a file) is left out: noise
+
+
+def ago_text(seconds):
+    s = max(0, int(seconds))
+    if s < 90:
+        return f"{s} s"
+    if s < 90 * 60:
+        return f"{s // 60} min"
+    if s < 48 * 3600:
+        return f"{s // 3600} h"
+    return f"{s // 86400} d"
+
+
+def project_map(cwd, task_id=""):
+    """A bounded map of `cwd` for a run that starts a fresh session (see above). "" when the folder
+    cannot be indexed: a map is a help, never a reason for a run not to start."""
+    try:
+        g = graph_view(cwd, task=task_id, scope="project")
+    except Exception:                       # no git, an unreadable folder, a bad task: no map
+        return ""
+    nodes = {n["id"]: n for n in g.get("nodes") or []}
+    if not nodes:
+        return ""
+    out, inn = {}, {}
+    for e in g.get("edges") or []:
+        if e["rel"] != "documents":
+            out.setdefault(e["from"], []).append(e)
+            inn.setdefault(e["to"], []).append(e)
+    changed = sorted((n for n in nodes.values() if n.get("changed")), key=lambda n: -n.get("added", 0) - n.get("removed", 0))
+    if changed:
+        head = "This folder has uncommitted changes. Ember's own index of it (live, read from the files alone) maps them:"
+        seeds = changed[:MAP_MAX_SEEDS]
+    else:
+        head = "This folder is clean. Ember's own index of it (live, read from the files alone) maps its entry points:"
+        seeds = [n for n in nodes.values() if n.get("kind") == "entry"][:8]
+        if not seeds:                       # no conventional entry point: the most connected code files
+            seeds = sorted((n for n in nodes.values() if n.get("kind") in ("module", "script")),
+                           key=lambda n: (-n.get("degree", 0), n["id"]))[:6]
+    lines = []
+    for n in seeds:
+        parts = [f"{MAP_REL.get(e['rel'], e['rel'])} {e['to']}" for e in (out.get(n["id"]) or [])[:MAP_MAX_LINKS]]
+        users = [e["from"] for e in (inn.get(n["id"]) or []) if e["rel"] != "tests"]
+        if users:
+            parts.append("used by " + ", ".join(users[:MAP_MAX_LINKS]))
+        tests = [e["from"] for e in (inn.get(n["id"]) or []) if e["rel"] == "tests"]
+        if tests:
+            parts.append("tested by " + ", ".join(tests[:4]))
+        delta = f" (+{n['added']}/-{n['removed']})" if n.get("added") or n.get("removed") else ""
+        lines.append(f"- {n['id']}{delta} [{n['kind']}]" + (": " + "; ".join(parts) if parts else ""))
+    tests = sorted(n["id"] for n in nodes.values() if n.get("kind") == "test" and not n["id"].endswith((".txt", ".json")))
+    idx = graphify_index(cwd)
+    if not lines and not tests and not idx:
+        return ""                           # nothing worth a line (a folder of figures, say): no map
+    text = "\n".join([head] + lines)
+    if tests:
+        text += f"\nTest files ({len(tests)}): " + ", ".join(tests[:MAP_MAX_TESTS]) + (" …" if len(tests) > MAP_MAX_TESTS else "")
+    if g.get("truncated"):
+        text += "\n(The index stops at 4,000 files: this folder has more.)"
+    if idx:
+        text += (f"\ngraphify's knowledge graph of this folder exists (graphify-out/graph.json, "
+                 f"{ago_text(time.time() - idx.stat().st_mtime)} old): a bounded query of it is cheaper than "
+                 "reading files (Ember's graph_query tool, or `graphify query \"<question>\" --budget 1500`).")
+    if len(text) > MAP_MAX_CHARS:
+        text = text[:MAP_MAX_CHARS].rsplit("\n", 1)[0] + "\n…"
+    return text
+
+
+GRAPHIFY_QUERY_MAX_CHARS = 6000
+
+
+def graphify_bin():
+    """graphify's CLI: GRAPHIFY_BIN, else the login shell's PATH (as for claude). None when absent."""
+    over = os.environ.get("GRAPHIFY_BIN")
+    if over and os.path.exists(os.path.expanduser(over)):
+        return os.path.expanduser(over)
+    return shutil.which("graphify", path=login_path())
+
+
+def graphify_index(cwd):
+    """The folder's graphify graph (graphify-out/graph.json) when it exists, else None."""
+    try:
+        p = Path(cwd) / "graphify-out" / "graph.json"
+        return p if p.is_file() else None
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def graphify_query(cwd, question, budget=1500):
+    """`graphify query` on the folder's own graph: its text, cut to GRAPHIFY_QUERY_MAX_CHARS.
+    ValueError when there is nothing to ask (no graph, no CLI, no question); RuntimeError when
+    graphify fails or does not answer in 30 s."""
+    q = str(question or "").strip()
+    if not q or len(q) > 500:
+        raise ValueError("a question of 1 to 500 characters")
+    if q.startswith("-"):
+        raise ValueError("a question cannot start with '-' (graphify would read it as an option)")
+    try:
+        budget = max(200, min(4000, int(budget or 1500)))
+    except (TypeError, ValueError):
+        raise ValueError("budget must be a number of tokens from 200 to 4000")
+    index = graphify_index(cwd)
+    if not index:
+        raise ValueError("this folder has no graphify graph (graphify-out/graph.json): build one from Ember's "
+                         "Project graph screen (Rebuild with /graphify)")
+    binary = graphify_bin()
+    if not binary:
+        raise ValueError("graphify is not installed")
+    try:
+        p = subprocess.run([binary, "query", q, "--budget", str(budget), "--graph", str(index)], cwd=str(cwd),
+                           capture_output=True, text=True, timeout=30, env=agent_env(), stdin=subprocess.DEVNULL,
+                           **NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("graphify did not answer in 30 s")
+    text = (p.stdout + p.stderr).strip()
+    if p.returncode != 0 and not text:
+        raise RuntimeError(f"graphify exited with {p.returncode}")
+    return text[:GRAPHIFY_QUERY_MAX_CHARS]
+
+
+GRAPHIFY_REFRESHING = set()                 # folders whose graphify graph Ember is refreshing now
+GRAPHIFY_REFRESH_LOCK = threading.Lock()
+
+
+def graphify_refresh(cwd):
+    """After code edits: `graphify update` (its offline re-extraction of the changed files, no LLM)
+    when the folder has a graphify graph. True when a refresh began. On a thread of its own, so it
+    is never on a run's way to its reply; one at a time per folder here, and graphify's own update
+    lock serializes the rest (a `graphify update` of the person's own). The semantic rebuilds stay
+    on the Project graph screen's button."""
+    cwd = str(cwd or "")
+    if not cwd or not graphify_index(cwd) or not graphify_bin() or not graphify_ignored(cwd):
+        return False
+    with GRAPHIFY_REFRESH_LOCK:
+        if cwd in GRAPHIFY_REFRESHING:
+            return False
+        GRAPHIFY_REFRESHING.add(cwd)
+    threading.Thread(target=graphify_refresh_now, args=(cwd,), daemon=True).start()
+    return True
+
+
+def graphify_ignored(cwd):
+    """Whether Git ignores graphify-out/ here: only then may Ember rewrite it unasked. Elsewhere (not
+    ignored, or a plain folder) the update would show in Changes and Review as the agent's own edits."""
+    git = shutil.which("git", path=login_path())
+    if not git:
+        return False
+    try:
+        return subprocess.run([git, "-C", cwd, "check-ignore", "-q", "graphify-out/graph.json"],
+                              capture_output=True, timeout=10, stdin=subprocess.DEVNULL, **NO_WINDOW).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def graphify_refresh_now(cwd):
+    t0 = time.time()
+    try:
+        p = subprocess.run([graphify_bin(), "update", cwd], cwd=cwd, capture_output=True, text=True,
+                           timeout=300, env=agent_env(), stdin=subprocess.DEVNULL, **NO_WINDOW)
+        lines = (p.stdout + p.stderr).strip().splitlines()
+        (LOG.info if p.returncode == 0 else LOG.warning)("graphify update of %s: exit %s in %.1f s: %s", cwd,
+                                                         p.returncode, time.time() - t0, (lines or [""])[-1][:200])
+    except subprocess.TimeoutExpired:
+        LOG.warning("graphify update of %s: timed out after 300 s", cwd)
+    except OSError as e:
+        LOG.warning("graphify update of %s: %s", cwd, e)
+    finally:
+        with GRAPHIFY_REFRESH_LOCK:
+            GRAPHIFY_REFRESHING.discard(cwd)
+
+
+def graphify_after_run(r):
+    """run_end hook: a run that could edit code refreshes graphify's graph of its folder."""
+    if r.get("mode") == "edit":
+        graphify_refresh(r.get("cwd"))
+
+
 def changed_since(d, cwd, ts):
     """The paths of d's changed files written at or after `ts` (the person's last message), so the
     conversation lists what that message changed, not what earlier ones did.
@@ -8488,6 +8725,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(out)
                 return
 
+            if p == "/api/runs/steer":                 # "send now": into the turn that runs (person's token only)
+                self._json(steer_run(body.get("task"), body.get("text"), body.get("agent")))
+                return
+
             if p == "/api/turn/cancel":
                 turn_cancel(task_get(body.get("task"))["id"], str(body.get("turn") or ""))
                 self._json({"ok": True})
@@ -8536,6 +8777,10 @@ class Handler(BaseHTTPRequestHandler):
 
             if p == "/api/mcp/check":                  # ember_mcp.py: the lead runs the task's test command
                 self._json(mcp_check(body))
+                return
+
+            if p == "/api/mcp/graph_query":            # ember_mcp.py: a bounded query of the folder's graphify graph
+                self._json(mcp_graph_query(body))
                 return
 
             if p.startswith("/api/codex/"):

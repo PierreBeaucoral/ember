@@ -294,6 +294,11 @@ class AppServer:
             return self.request("turn/start", {"threadId": thread_id,
                                                "input": [{"type": "text", "text": text}]})["turn"]
 
+    def steer(self, thread_id, turn_id, text):
+        """Add a message to the turn Codex is working on ("send now"). RpcError when that turn is over."""
+        return self.request("turn/steer", {"threadId": thread_id, "expectedTurnId": turn_id,
+                                           "input": [{"type": "text", "text": text}]})
+
     def interrupt(self, thread_id, turn_id):
         return self.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id})
 

@@ -1977,6 +1977,14 @@
   .or-zoom { gap:2px; }
   .or-zoom i { height:17px; width:1px; background:var(--border); margin:0 5px; }
   #orZoomPct { min-width:38px; text-align:center; }
+  #orFull { margin-left:8px; }
+  /* Full screen for a PDF (2026-11-30): the review fills the screen as it is (strip, canvas, drawer):
+     page, zoom, comments and pins stay. The Fullscreen API where the host has it (a browser tab); in a
+     packaged webview it is usually off, so the fallback is this fixed layer over the app. #reviewview
+     does not move in the page: Changes keeps its layout around it. Esc leaves both. */
+  body.or-full #reviewview { position:fixed; inset:0; z-index:90; background:var(--bg); }
+  #reviewview:fullscreen { position:fixed; inset:0; z-index:90; background:var(--bg); }
+  #reviewview::backdrop { background:var(--bg); }
   .page-nav { justify-self:end; grid-column:3; color:var(--dim); font-size:var(--fs-label); gap:2px; }
   #orPageSel { display:none; background:var(--panel); color:var(--fg); border:1px solid var(--border-strong); border-radius:var(--r-s);
     font-size:var(--fs-label); padding:2px 4px; max-width:130px; }
@@ -3194,7 +3202,8 @@
           <div class="viewer-mode">
             <span id="orZoom" class="or-zoom"><button id="orZoomOut" aria-label="Zoom out" title="zoom out">−</button><span
               id="orZoomPct" class="num" aria-live="polite"></span><button id="orZoomIn" aria-label="Zoom in" title="zoom in">+</button><i aria-hidden="true"></i><button
-              id="orFit" aria-pressed="true" title="fit the page in the window">Fit</button></span>
+              id="orFit" aria-pressed="true" title="fit the page in the window">Fit</button><button
+              id="orFull" aria-pressed="false" title="fill the screen with this PDF (Esc leaves it)" hidden>Full screen</button></span>
             <span id="rvcmp" role="group" aria-label="Compare with an earlier version" hidden><button data-cmp="before"
               aria-pressed="false">Before</button><button data-cmp="after" aria-pressed="true">Now</button><button
               data-cmp="diff" aria-pressed="false">Difference</button></span>
@@ -7149,6 +7158,7 @@ async function closeReview(force){
   }
   RV.path = null;
   orDropVersion();
+  if(OR.full) orFull(false);                      // never left filling the screen with nothing to show
   if(RV.pdf){ pdfFree(RV.pdf); RV.pdf = null; }
   if(RV.blob){ URL.revokeObjectURL(RV.blob); RV.blob = null; }
   $("#reviewview").style.display = "none";
@@ -10220,7 +10230,10 @@ function renderTaskHead(){
   if(thread){                         // every agent in the thread: working, waiting for you, ready
     $("#tkmeta").innerHTML = `${cvParts()}<span title="${esc(t.cwd)}">${esc(baseName(t.cwd))}</span>${t.worktree ? ` · worktree ${esc(baseName(t.worktree))}` : ""}
       ${THR.th.paused ? ` · <span class="pill need">Paused</span>` : ""}<span class="runchips">${threadHeadChips()}</span>`;
-    $("#tktext").placeholder = "Message " + toLabel(tkTo()).replace(/^To: /, "") + "… (@ picks who answers)";
+    const now = tkSteerable();
+    $("#tktext").placeholder = now
+      ? `Enter: after this turn · ${sendNowKeys()}: now, into ${tkName(now.agent, true)}'s turn`
+      : "Message " + toLabel(tkTo()).replace(/^To: /, "") + "… (@ picks who answers)";
     $("#tkstop").hidden = !tkMyRuns().length;
     return;
   }
@@ -10465,8 +10478,35 @@ $("#tkcomposer").onsubmit = async ev => {
   }catch(e){ toast("Not sent: " + e.message, {kind: "err"}); }
   finally{ $("#tksend").disabled = false; }
 };
+// "Send now" (Claude Code's Ctrl+X Ctrl+S, also Ctrl+Enter): while Claude Code or Codex answers you, the
+// message joins that turn instead of waiting for it. Ctrl+X is Cut outside macOS: the chord is macOS only.
+function sendNowKeys(){ return IS_MAC ? "⌃⏎ or ⌃X ⌃S" : "Ctrl+Enter"; }
+function tkSteerable(){
+  if(!TK.cur || !tkThreadOn()) return null;
+  return tkMyRuns().filter(r => !r.council && !r.loop && (r.agent === "claude" || r.agent === "codex")).pop() || null;
+}
+async function tkSendNow(){
+  const text = $("#tktext").value.trim();
+  if(!text || !TK.cur || $("#tksend").disabled) return;
+  let men;
+  try{ men = parseMentions(text); }catch(e){ toast("Not sent: " + e.message, {kind: "err"}); return; }
+  $("#tksend").disabled = true;
+  try{
+    const r = await api("/api/runs/steer", {task: TK.cur.id, text: men.text,
+                                            agent: men.targets.length === 1 ? men.targets[0].agent : undefined});
+    $("#tktext").value = ""; cvChips();
+    if(r.why) toast("Sent as the next turn: " + r.why, {kind: "warn"});
+  }catch(e){ toast("Not sent: " + e.message, {kind: "err"}); }
+  finally{ $("#tksend").disabled = false; }
+}
+let tkChordX = 0;                     // when ⌃X was pressed (the chord's first key)
 $("#tktext").addEventListener("keydown", e => {
   if(menKey(e)) return;
+  const now = tkSteerable();
+  if(now && IS_MAC && e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "x"){ tkChordX = Date.now(); e.preventDefault(); return; }
+  const chord = IS_MAC && e.ctrlKey && e.key.toLowerCase() === "s" && Date.now() - tkChordX < 1500;
+  if(chord || e.key !== "Shift" && e.key !== "Control") tkChordX = 0;
+  if(now && (chord || e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing)){ e.preventDefault(); tkSendNow(); return; }
   if(e.key === "Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); $("#tkcomposer").requestSubmit(); }
 });
 $("#tktext").addEventListener("input", menInput);
@@ -11230,7 +11270,7 @@ function renderThread(){
     if(e.kind === "message"){
       const to = e.to === "council" ? "the council" : e.to === "loop" ? "a review loop" : e.to === "parallel" ? "agents in parallel" : (e.to || []).map(x => tkName(x.agent, true)).join(", ");
       h += `<article class="thmsg cvme"><div class="cvbubble">${cvBody(e.text || "", "tkbody")}</div>
-        <div class="cvmecap">You → ${esc(to)}${cvTime(e.ts)}</div></article>`;
+        <div class="cvmecap">You → ${esc(to)}${e.steer ? " · sent now, into its turn" : ""}${cvTime(e.ts)}</div></article>`;
     } else if(e.kind === "run" && !councilRuns.has(e.run)){
       if(!seen.has(e.agent)){        // an agent's first run in this task: where it works
         seen.add(e.agent);
@@ -12655,7 +12695,7 @@ if(SCREEN === "review"){ SCREEN = "conversation"; lsSet("ember-screen", SCREEN);
    they are view-only: the server keeps comments for images and PDFs only.
    Other code opens a file here with openReview(path, from, task) or setScreen("output", {path, task}). */
 const OR = {back: null, drawer: innerWidth >= 1200, tab: "comments", versions: null, view: null,
-            pdfNow: null, stat: null, fmt: null, io: null, caption: "", others: []};
+            pdfNow: null, stat: null, fmt: null, io: null, caption: "", others: [], full: null};
 const isDeckName = n => /\.(pptx|ppt|odp)$/i.test(n || "");
 const orReviewable = n => isFigName(n) || isPdfName(n) || isDeckName(n);
 const orInside = (p, dir) => !!dir && (p + "").startsWith(dir.replace(/[\\/]+$/, "") + (dir.includes("\\") && !dir.includes("/") ? "\\" : "/"));
@@ -12684,6 +12724,8 @@ function orOpened(){
   RV.zoom = null; OR.versions = null; OR.stat = null; OR.view = null; OR.caption = "";
   OR.fmt = RV.deck ? (RV.pdf ? "slides" : "text") : null;
   $("#scr-output").classList.toggle("or-deck", !!RV.deck);
+  if(OR.full && !orFullOk()) orFull(false);        // full screen is for a PDF: another file leaves it
+  $("#orFull").hidden = !orFullOk();
   orDrawer(OR.drawer);
   orTab(RV.deck ? "details" : "comments");
   orFormat(OR.fmt);
@@ -13035,6 +13077,52 @@ function orZoom(f){
   RV.zoom = f ? clamp(cur * f, 0.1, 8) : null;
   rvFit();
 }
+
+// Full screen for a PDF (Pierre, 2026-11-30): the review fills the screen as it is (strip, canvas,
+// drawer): page, zoom, comments and pins stay, and #reviewview does not move in the page, so Changes
+// keeps its layout around it. The Fullscreen API where the host has it (a browser tab; OR.full
+// "native"), else a fixed layer over the app (a packaged webview usually has no element fullscreen;
+// "window"). Esc leaves both; the browser's own exit (Esc, a gesture) is followed.
+const orFullOk = () => !!RV.pdf && !RV.deck;
+async function orFull(on){
+  const rv = $("#reviewview"), btn = $("#orFull");
+  if(!!on === !!OR.full) return;
+  if(on){
+    OR.full = "window";
+    document.body.classList.add("or-full");
+    if(rv.requestFullscreen && document.fullscreenEnabled){
+      try{ await rv.requestFullscreen(); if(OR.full) OR.full = "native"; }
+      catch(_){ /* refused here (a webview, no gesture): the window-filling layer stays */ }
+    }
+  } else {
+    if(document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    OR.full = null;
+    document.body.classList.remove("or-full");
+  }
+  btn.setAttribute("aria-pressed", !!OR.full);
+  btn.textContent = OR.full ? "Exit full screen" : "Full screen";
+  btn.title = OR.full ? "leave full screen (Esc)" : "fill the screen with this PDF (Esc leaves it)";
+  requestAnimationFrame(rvFit);
+}
+document.addEventListener("fullscreenchange", () => {      // the browser's own way out
+  if(!document.fullscreenElement && OR.full === "native") orFull(false);
+});
+$("#orFull").onclick = () => orFull(!OR.full);
+// Esc leaves the window-filling layer (a native fullscreen is left by the browser). Heard at the
+// document, capturing: before #chgout stops Esc on its way to the Changes dialog around the review, and
+// wherever the focus was (Safari does not move it to a clicked button). A dialog of its own on top
+// (not the Changes one around the review) keeps its Esc.
+document.addEventListener("keydown", ev => {
+  if(!OR.full || document.fullscreenElement || ev.key !== "Escape") return;
+  const t = ev.target, around = $("#reviewview").parentElement.closest("dialog");
+  const own = t && t.closest && t.closest("dialog[open]");
+  if(t && t.closest && t.closest("#reviewview") || t === document.body || t === document.documentElement
+     || (own && own === around)){
+    ev.preventDefault(); ev.stopPropagation(); orFull(false); $("#orFull").focus();
+  }
+}, true);
+// the stage changes size (full screen, the window, the drawer): Fit follows, a chosen zoom stays
+new ResizeObserver(() => rvFit()).observe($("#rvstage"));
 
 async function orAccept(){
   if(!RV.path || RV.deck || OR.view) return;
@@ -14115,7 +14203,7 @@ function renderScope(){
   box.className = "gx-scope";
   const gp = GX.view === "graphify" && gfyProject();
   if(gp){
-    box.innerHTML = `<span title="The other tabs are Ember's live file graph">graphify's map of functions, classes and concepts · not live<span id="gxgfyage"></span></span>
+    box.innerHTML = `<span title="The other tabs are Ember's live file graph. Ember refreshes graphify's graph after a run that edited code (graphify update, no LLM); a rebuild adds the semantic layer">graphify's map of functions, classes and concepts · refreshed by Ember after code edits<span id="gxgfyage"></span></span>
       <button class="gx-link" data-gxa="gfyrebuild">Rebuild with /graphify</button>`;
     const dir = gp.graph.replace(/[\\/][^\\/]+$/, "");
     api("/api/fs?path=" + encodeURIComponent(dir)).then(d => {
@@ -14860,7 +14948,7 @@ function fxRender(){
     const p = fxProject(fxCwd()), fr = $("#fxgfy");
     if(p && p.graph){
       claim = `graphify's map of ${baseName(p.path)}: functions, classes and concepts`;
-      meta = "graphify-out/graph.html · not live: rebuild it after big changes";
+      meta = "graphify-out/graph.html · refreshed by Ember after code edits; rebuild it after big changes";
       $("#fxGbar").innerHTML = `<span>Built by graphify from <code>${esc(shortHome(p.path))}</code></span>
         <button class="btn" data-fxa="gfybuild">Rebuild with /graphify</button>`;
       const url = "/api/fs/file?path=" + encodeURIComponent(p.graph);

@@ -133,6 +133,7 @@ def test_two_tasks_stay_apart_through_a_handoff_task_switches_and_a_restart(page
 
     # restart Ember (the page leaves first so its polls do not hit a dead server)
     page.goto("about:blank")
+    (home / "codex-threads.json").unlink()          # Codex's store was wiped: its threads are gone
     restart(ember)
     assert raw.read_bytes() == raw_before
     page.goto(ember["url"] + "/launch?k=" + ember["token"])
@@ -145,8 +146,8 @@ def test_two_tasks_stay_apart_through_a_handoff_task_switches_and_a_restart(page
     assert {k: shape(t) for k, t in tasks(page).items()} == before
     open_task(page, a, "claude on alpha")
     assert page.evaluate("tkSession(TK.cur).id") == a_claude and "Claude Code" in page.locator("#tkmeta").inner_text()
-    # Beta: the fake Codex kept its threads in memory, so after the restart the
-    # thread is unknown. Ember must say so, and must not start another thread.
+    # Beta: the fake Codex's store was wiped before the restart, so the thread is
+    # unknown. Ember must say so, and must not start another thread.
     open_task(page, b, "Could not read the conversation")
     assert page.evaluate("tkSession(TK.cur).id") == b_codex and "Codex" in page.locator("#tkmeta").inner_text()
     with page.expect_request("**/api/codex/send") as req:
@@ -315,3 +316,60 @@ def test_a_tasks_chat_keeps_its_agent_and_last_project_after_reload(page, ember)
     page.locator("#tkNew").click()
     page.wait_for_function("cwd => TK.draft && !TK.cur && $('#tkfolder').value === cwd", arg=str(beta))
     assert page.evaluate("tkTo().targets[0].agent") == "claude"
+
+
+def test_send_now_joins_codexs_turn_and_its_session_survives_a_restart(page, ember):
+    """Ctrl+Enter (Claude Code's Ctrl+X Ctrl+S) while Codex answers: the message joins its turn. After an
+    Ember restart, the next message to Codex continues the same Codex thread (2026-11-30)."""
+    folder = ember["home"] / "Beta"
+    tid = page.evaluate("api('/api/tasks', {cwd: %s, brief: 'x'})" % json.dumps(str(folder)))["id"]
+    page.evaluate("setLayout('task')")
+    page.evaluate(f"api('/api/runs', {{task: '{tid}', text: 'steer-me please', targets: [{{agent: 'codex', model: '', mode: 'edit'}}]}})")
+    page.evaluate(f"openTask('{tid}')")
+    page.wait_for_function("() => /now, into Codex/.test($('#tktext').placeholder)", timeout=10000)
+    page.locator("#tktext").fill("and BANANA")
+    page.locator("#tktext").press("Control+Enter")
+    page.wait_for_function("() => /steer-me please \\+ and BANANA/.test($('#tkconv').textContent)", timeout=15000)
+    assert "sent now, into its turn" in page.locator("#tkconv").inner_text()
+    th = page.evaluate(f"api('/api/thread?task={tid}')")
+    first = [r for r in th["runs"] if r["agent"] == "codex"]
+    assert len(first) == 1 and first[0]["status"] == "done"            # one turn, not a queued second one
+
+    restart(ember)
+    page.reload()
+    page.evaluate(f"api('/api/runs', {{task: '{tid}', text: 'again', targets: [{{agent: 'codex', model: '', mode: 'edit'}}]}})")
+    for _ in range(100):
+        th = page.evaluate(f"api('/api/thread?task={tid}')")
+        again = [r for r in th["runs"] if r["agent"] == "codex" and r["status"] == "done"]
+        if again:
+            break
+        time.sleep(0.1)
+    assert again and again[0]["continues"] == first[0]["id"] and again[0]["session"] == first[0]["session"]
+
+
+def test_send_now_joins_claude_codes_turn_and_once_it_answered_is_the_next_message(page, ember):
+    """The same through Claude Code: Ctrl+Enter while it answers joins its turn (one run, both messages).
+    Once it has answered, Ctrl+Enter is an ordinary send: the message is never lost. (The fake here keeps
+    no transcript, so the follow-up starts a fresh session: the same-session case is test_runs.py's.)"""
+    tid = page.evaluate("api('/api/tasks', {cwd: %s, brief: 'x'})" % json.dumps(str(ember["home"] / "Beta")))["id"]
+    page.evaluate("setLayout('task')")
+    page.evaluate(f"api('/api/runs', {{task: '{tid}', text: 'steer-me please', targets: [{{agent: 'claude', model: '', mode: 'edit'}}]}})")
+    page.evaluate(f"openTask('{tid}')")
+    page.wait_for_function("() => /now, into Claude/.test($('#tktext').placeholder)", timeout=15000)
+    page.locator("#tktext").fill("and BANANA")
+    page.locator("#tktext").press("Control+Enter")
+    page.wait_for_function("() => /steer-me please \\+ and BANANA/.test($('#tkconv').textContent)", timeout=15000)
+    page.wait_for_function("() => !/now, into/.test($('#tktext').placeholder)", timeout=15000)   # it answered
+    th = page.evaluate(f"api('/api/thread?task={tid}')")
+    first = [r for r in th["runs"] if r["agent"] == "claude"]
+    assert len(first) == 1 and first[0]["status"] == "done"            # one run: the message joined its turn
+    page.locator("#tktext").fill("again")
+    page.locator("#tktext").press("Control+Enter")
+    runs = []
+    for _ in range(300):
+        th = page.evaluate(f"api('/api/thread?task={tid}')")
+        runs = [r for r in th["runs"] if r["agent"] == "claude" and r["status"] == "done"]
+        if len(runs) == 2:
+            break
+        time.sleep(0.1)
+    assert len(runs) == 2 and runs[-1]["result"].rstrip().endswith("again")   # the next turn: not lost

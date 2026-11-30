@@ -101,7 +101,10 @@ into any session in an embedded terminal.
   `@gemini`, `@local`, `@claude:opus`…); several answer in turn, each reading the one before (or, with
   **To: → In parallel (Git)**, all at once, each in its own worktree: you apply one change and discard the
   others); a message
-  sent while a turn runs waits for it. Gemini, z.ai and other providers appear once connected in
+  sent while a turn runs waits for it, unless you press **Ctrl+Enter** (on macOS also **⌃X ⌃S**, as in
+  Claude Code): then it joins the turn Claude Code or Codex is working on ("sent now", shown under it;
+  OpenCode takes it at its next turn). When an agent starts a fresh session, Ember attaches a short
+  map of the folder (changed files and what they touch, or the entry points, and the tests). Gemini, z.ai and other providers appear once connected in
   OpenCode (`opencode auth login`; the Z.AI Coding Plan is supported, the Gemini student plan is not:
   Google ended its use in coding tools in June 2026, use an AI Studio API key).
 - The **task tabs** switch between a task's five screens (Changes merges Code review and Output review into one changeset with one verdict bar; Runs draws the runs as lanes on a time axis):
@@ -122,8 +125,11 @@ into any session in an embedded terminal.
     figures they produce, documents), for the whole project, this task or each agent's reads,
     edits and tests. Select a file to see its relationships and **Ask about selection**.
     When the project has a graphify graph (`graphify-out/graph.html`), a **graphify** tab shows
-    it: functions, classes and concepts by community, as of its last `/graphify` run (its age
-    and **Rebuild with /graphify** above it). Ember's own tabs are live and file by file.
+    it: functions, classes and concepts by community (its age and **Rebuild with /graphify** above
+    it). After a run that could edit code, Ember refreshes its code part (`graphify update`, no AI
+    model, a few seconds) when Git ignores `graphify-out/`; the semantic part waits for a rebuild.
+    Every agent Ember starts can ask the graph through Ember's `graph_query` tool. Ember's own tabs
+    are live and file by file.
 - **Codex** runs through its own App Server (the CLI, or the one inside the ChatGPT app):
   replies stream in, approvals wait for you, a task resumes after a restart. Its sign-in
   stays with Codex.
@@ -501,6 +507,8 @@ into any session in an embedded terminal.
   full-size: click a spot or drag a box, then write what should change. Marks are
   numbered, and each comment is *open*, *resolved* or *wontfix*. So any figure or
   compiled paper in the repo can be marked up, not only what lands in the Output folder
+- **Full screen** in a PDF's review bar fills the screen with the review (pages, zoom, comments
+  and pins stay); Esc leaves it.
 - **PDFs** open page by page (‹ ›), drawn by the bundled pdf.js, so you point at a spot on
   page 4 exactly as on a PNG. Each comment remembers its page; the list shows `p.4`, and
   picking a comment from another page turns to it

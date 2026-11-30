@@ -69,6 +69,10 @@ class FakeEmber:
                         return self.reply(200, ["not", "an", "object"])
                     return self.reply(200, {"run": q["id"], "status": "done", "result": "all good",
                                             "agent": "opencode", "model": "gemma", "where": "local", "error": None})
+                if method == "POST" and u.path == "/api/mcp/graph_query":
+                    if body["question"] == "nowhere":
+                        return self.reply(400, {"error": "this folder has no graphify graph (graphify-out/graph.json)"})
+                    return self.reply(200, {"answer": "NODE steer_run() [src=server.py loc=L3708]"})
                 self.reply(404, {"error": "no route"})
 
             def do_GET(self):
@@ -138,16 +142,33 @@ def test_initialize_negotiates_version_and_ignores_initialized(client):
     assert client.request("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2025-06-18"
 
 
-def test_tools_list_has_four_tools_with_schemas(client):
+def test_tools_list_has_five_tools_with_schemas(client):
     tools = {t["name"]: t for t in client.request("tools/list")["result"]["tools"]}
-    assert set(tools) == {"list_agents", "start_run", "run_result", "run_check"}
+    assert set(tools) == {"list_agents", "start_run", "run_result", "run_check", "graph_query"}
     s = tools["start_run"]["inputSchema"]
     assert s["required"] == ["agent", "prompt"]
     assert s["properties"]["agent"]["enum"] == ["claude", "codex", "opencode"]
     assert s["properties"]["mode"]["enum"] == ["read", "edit"] and s["properties"]["mode"]["default"] == "read"
     assert s["properties"]["wait_seconds"]["maximum"] == 300
     assert tools["run_result"]["inputSchema"]["properties"]["wait_seconds"]["default"] == 30
+    g = tools["graph_query"]["inputSchema"]
+    assert g["required"] == ["question"] and g["properties"]["budget"]["default"] == 1500
+    assert g["properties"]["budget"]["minimum"] == 200 and g["properties"]["budget"]["maximum"] == 4000
     assert all(t["inputSchema"]["type"] == "object" and t["description"] for t in tools.values())
+
+
+def test_graph_query_asks_the_folders_graph_through_ember(client, ember):
+    text, err = client.call("graph_query", {"question": " who calls steer_run ", "budget": 900})
+    assert not err and text == "NODE steer_run() [src=server.py loc=L3708]"
+    assert ember.requests[-1]["body"] == {"question": "who calls steer_run", "budget": 900, "task": "t7", "cwd": "/work/here"}
+    client.call("graph_query", {"question": "q"})
+    assert ember.requests[-1]["body"]["budget"] == 1500
+    text, err = client.call("graph_query", {"question": "nowhere"})      # no graph there: said so, not an error
+    assert err and "no graphify graph" in text
+    for args in ({"question": "  "}, {"question": 5}, {"budget": 100}, {"budget": "many"}, {"budget": True}):
+        text, err = client.call("graph_query", dict({"question": "q"}, **args))
+        assert err and ("required" in text or "budget" in text), args
+    assert len(ember.requests) == 3                                          # none of those reached Ember
 
 
 def test_list_agents(client, ember):

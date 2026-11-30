@@ -91,7 +91,7 @@ def serve(setup=None):
                CLAUDE_ROOT=str(claude),
                CLAUDE_BIN=str(fake), CODEX_BIN=str(codex), PI_BIN=str(pi), MARKITDOWN_BIN=str(markitdown),
                OPENCODE_BIN=str(opencode), LMS_BIN=str(ROOT / "tests" / "fake_lms.py"),
-               FAKE_LMS_STATE=str(home / "lms.json"),
+               FAKE_LMS_STATE=str(home / "lms.json"), FAKE_CODEX_STORE=str(home / "codex-threads.json"),
                CDL_UPDATES="0", CDL_IMPROVE="0", CDL_NO_OPEN="1", CDL_VIZ_DIR=str(home / "viz"))
     p = subprocess.Popen([sys.executable, "-B", str(ROOT / "server.py"), "--port", str(port)],
                          env=env, cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

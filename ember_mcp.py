@@ -16,6 +16,7 @@ Ember routes used:
     GET  /api/mcp/agents               {agents: [{agent, model, label, where}]}
     POST /api/mcp/run                  {run, status, result, note?}
     GET  /api/mcp/run?id=&wait=        {run, status, result, agent, model, where, error}
+    POST /api/mcp/graph_query          {answer}
 An HTTP error carries {error: "..."}; it becomes a tool result with isError.
 
 stdout carries protocol messages only; anything else goes to stderr.
@@ -79,6 +80,23 @@ TOOLS = [
         "description": "Run this task's test command, the one the person set in Ember (no other command), "
                        "in the task's folder, and get its exit code and the end of its output." + SEEN,
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "graph_query",
+        "description": "Ask this folder's graphify knowledge graph (graphify-out/graph.json: its functions, "
+                       "classes, files and concepts, and how they connect). Answers in a bounded list of the "
+                       "nodes nearest the question, each with its file and line: cheaper than searching or "
+                       "reading files for \"how does X reach Y\" or \"what does Z touch\". Use it before "
+                       "Read/Grep on a folder that has a graph; it says so when there is none.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "What to find in the graph: names of symbols, files or concepts, or a question."},
+                "budget": {"type": "integer", "minimum": 200, "maximum": 4000, "default": 1500,
+                           "description": "The most tokens of graph the answer may hold (default 1500)."},
+            },
+            "required": ["question"],
+        },
     },
 ]
 
@@ -151,6 +169,19 @@ def run_check(args):
     return "`%s` → exit %s\n\n%s" % (d.get("command"), d.get("exit"), d.get("output") or "")
 
 
+def graph_query(args):
+    q = args.get("question")
+    if not isinstance(q, str) or not q.strip():
+        raise ToolError("question is required.")
+    budget = args.get("budget", 1500)
+    if not isinstance(budget, int) or isinstance(budget, bool) or not 200 <= budget <= 4000:
+        raise ToolError("budget must be an integer from 200 to 4000.")
+    env = os.environ.get
+    d = ember("POST", "/api/mcp/graph_query", {"question": q.strip(), "budget": budget,
+                                               "task": env("EMBER_TASK", ""), "cwd": env("EMBER_CWD", "")}, 45)
+    return d.get("answer") or ""
+
+
 def start_run(args):
     agent, prompt, mode = args.get("agent"), args.get("prompt"), args.get("mode") or "read"
     if agent not in AGENTS:
@@ -192,7 +223,8 @@ def run_result(args):
     return "\n".join(out)
 
 
-HANDLERS = {"list_agents": list_agents, "start_run": start_run, "run_result": run_result, "run_check": run_check}
+HANDLERS = {"list_agents": list_agents, "start_run": start_run, "run_result": run_result, "run_check": run_check,
+            "graph_query": graph_query}
 
 
 def handle(msg):

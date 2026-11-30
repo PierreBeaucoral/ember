@@ -1,9 +1,16 @@
 """Claude Code run headless (`claude -p --output-format stream-json`), one child per run.
 
 Each run is one non-interactive Claude Code process in a folder: the prompt goes
-in on stdin (closed after it, so long prompts and the variadic --allowedTools /
+in on stdin as a stream-json user message (so long prompts and the variadic --allowedTools /
 --mcp-config flags never swallow it), and its stream-json lines on stdout become
 events in one ring, read with `events_since` like codex_client.AppServer's.
+
+"Send now" (Claude Code's Ctrl+X Ctrl+S): stdin stays open while the run works, and steer()
+writes another user message. Probed live on 2026-11-30 (2.1.332, Ember's argv): one sent while
+a tool runs joins the turn (one result); one sent while the final text streams becomes a second
+turn (a second result). --replay-user-messages echoes each message when Claude takes it in, so a
+run ends at a result only once every message sent is taken in, and the results are joined; stdin
+closes then (the process itself may take ~20 s more to exit: the person's session-end hooks).
 
 Print mode cannot ask the person anything, so every run uses
 --permission-mode dontAsk --permission-prompts none: what is not pre-approved is
@@ -95,7 +102,7 @@ def read_sandbox(cwd):
 
 
 EMBER_TOOLS = ["mcp__ember__list_agents", "mcp__ember__start_run", "mcp__ember__run_result",
-               "mcp__ember__run_check"]
+               "mcp__ember__run_check", "mcp__ember__graph_query"]
 BRIEF = 200
 
 
@@ -132,6 +139,11 @@ def block_text(content):
     return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict))
 
 
+def user_message(text):
+    """One stream-json input line: a user message."""
+    return (json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n").encode("utf-8")
+
+
 class Runs:
     def __init__(self, binary, env=None):
         self.binary = binary                    # a path, or a list (tests' fake: [python, fake.py])
@@ -150,6 +162,7 @@ class Runs:
         tools = READ_TOOLS + AGENT_TOOLS + (EDIT_TOOLS if mode == "edit" else ["Bash"] if shell else [])
         cmd = list(self.binary) if isinstance(self.binary, list) else [self.binary]
         cmd += ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                "--input-format", "stream-json", "--replay-user-messages",                # send now
                 *(["--tools", ",".join(tools)] if mode == "read" else []),        # edit: every built-in, as in the terminal
                 "--allowedTools", *tools, *(EMBER_TOOLS if mcp_config else []),   # variadic: a flag must follow it
                 *(["--disallowedTools", *DENIED_BASH] if "Bash" in tools else []),
@@ -181,14 +194,34 @@ class Runs:
         st = self.runs[rid] = {"status": "running", "session": session, "result": None, "usage": None,
                                "duration_ms": None, "error": None, "cwd": cwd, "model": model,
                                "mode": mode, "_proc": proc, "_t0": time.time(),
-                               "_stderr": collections.deque(maxlen=50)}
+                               "_stderr": collections.deque(maxlen=50),
+                               # send now: messages written and taken in, results so far, stdin state
+                               "_io": threading.Lock(), "_fed": threading.Event(), "_sent": 1, "_taken": 0,
+                               "_results": [], "_closed": False}
         self._event("claude/started", {"run": rid, "session": session, "model": model,
                                        "mode": mode, "cwd": cwd})
-        threading.Thread(target=self._feed, args=(proc, prompt), daemon=True).start()
+        threading.Thread(target=self._feed, args=(st, prompt), daemon=True).start()
         err = threading.Thread(target=self._drain, args=(proc, st["_stderr"]), daemon=True)
         err.start()
         threading.Thread(target=self._read, args=(rid, proc, err), daemon=True).start()
         return {"id": rid, "session": session}
+
+    def steer(self, run_id, text):
+        """Send another message to a running run (Claude Code's "send now"). ValueError when the run
+        has already answered: the caller sends it as a new turn instead."""
+        st = self.runs.get(run_id)
+        if not st:
+            raise ValueError("no such run")
+        st["_fed"].wait(10)                     # after the prompt, never before it
+        with st["_io"]:
+            if st["status"] != "running" or st["_closed"]:
+                raise ValueError("Claude Code has already answered")
+            try:
+                st["_proc"].stdin.write(user_message(text))
+                st["_proc"].stdin.flush()
+            except OSError as e:
+                raise ValueError("Claude Code has already answered") from e
+            st["_sent"] += 1
 
     def stop(self, run_id):
         """Terminate a running run. False if it is unknown or already over."""
@@ -226,11 +259,23 @@ class Runs:
 
     # ---------------------------------------------------------------- the child
     @staticmethod
-    def _feed(proc, prompt):
+    def _feed(st, prompt):
         try:
-            proc.stdin.write(prompt.encode("utf-8"))
-            proc.stdin.close()
+            with st["_io"]:
+                st["_proc"].stdin.write(user_message(prompt))
+                st["_proc"].stdin.flush()
         except OSError:                         # it exited before reading: the reader reports that
+            pass
+        finally:
+            st["_fed"].set()
+
+    @staticmethod
+    def _close(st):
+        """No more messages: Claude Code ends once it has answered (callers hold st["_io"])."""
+        st["_closed"] = True
+        try:
+            st["_proc"].stdin.close()
+        except OSError:
             pass
 
     @staticmethod
@@ -248,7 +293,11 @@ class Runs:
         code = proc.wait()
         err.join(2)
         tail = "\n".join(list(st["_stderr"])[-10:])
-        if self._end(st, "failed", error=f"Claude Code exited ({code}) without a result",
+        if st["_results"] and self._end(st, "done", result="\n\n".join(st["_results"]),
+                                        duration_ms=int((time.time() - st["_t0"]) * 1000)):
+            # answered, but a message counted as sent never came back as taken in: the exit ends it
+            self._event("claude/done", {"run": rid, "result": st["result"], "usage": st["usage"], "is_error": False})
+        elif self._end(st, "failed", error=f"Claude Code exited ({code}) without a result",
                      duration_ms=int((time.time() - st["_t0"]) * 1000)):
             self._event("claude/exited", {"run": rid, "code": code, "stderr_tail": tail})
 
@@ -270,6 +319,9 @@ class Runs:
                 elif b.get("type") == "tool_use":
                     self._event("claude/tool", {"run": rid, "id": b.get("id"), "name": b.get("name"), "sub": bool(sub),
                                                 "brief": brief(b.get("input")), "input": capped(b.get("input"))})
+        elif kind == "user" and msg.get("isReplay") and not sub:
+            with st["_io"]:                     # a message of ours, taken in
+                st["_taken"] += 1
         elif kind == "user":
             content = (msg.get("message") or {}).get("content")
             for b in content if isinstance(content, list) else []:
@@ -280,7 +332,14 @@ class Runs:
                                                        "text": block_text(b.get("content"))[:16000]})
         elif kind == "result":
             failed = bool(msg.get("is_error"))
-            fields = {"result": msg.get("result"), "usage": msg.get("usage"),
+            with st["_io"]:
+                if msg.get("result"):
+                    st["_results"].append(msg["result"])
+                st["usage"] = msg.get("usage")
+                if not failed and st["_taken"] < st["_sent"]:
+                    return                      # a message sent now is still to come: its turn follows
+                self._close(st)
+            fields = {"result": "\n\n".join(st["_results"]) or msg.get("result"), "usage": msg.get("usage"),
                       "duration_ms": msg.get("duration_ms")}
             if self._end(st, "failed" if failed else "done",
                          error=(msg.get("result") or msg.get("subtype") or "error") if failed else None,

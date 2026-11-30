@@ -151,6 +151,147 @@ def test_claude_aliases_continue_and_a_gone_transcript_starts_fresh(agents, monk
     srv.CLAUDE_RUNS.close()
 
 
+def started(task, agent):
+    """The person's running run of `agent`, once it has its agent's handle."""
+    for _ in range(100):
+        r = next((x for x in srv.RUNS.values() if x["task"] == task and x["agent"] == agent
+                  and x["status"] == "running" and not x.get("launching")), None)
+        if r and (r.get("turn") or r.get("handle")):
+            return r
+        time.sleep(0.1)
+    raise AssertionError("no running " + agent)
+
+
+def test_send_now_joins_the_turn_codex_and_claude_are_working_on(agents, monkeypatch):
+    """Claude Code's Ctrl+X Ctrl+S in the chat: the message joins the running turn, not the queue."""
+    import claude_client
+    home = agents.parent
+    monkeypatch.setattr(srv, "CLAUDE_ROOT", home / "claude-root")
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")],
+                        env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "claude-root"))))
+    monkeypatch.setattr(srv, "SERVER_PORT", 1)
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    for agent, model in (("codex", "gpt-x"), ("claude", "")):
+        srv.send_turns(t["id"], "steer-me please", [{"agent": agent, "model": model, "mode": "edit"}])
+        r = started(t["id"], agent)
+        assert srv.steer_run(t["id"], "and BANANA") == {"run": r["id"]}
+        wait_runs(t["id"])
+        assert r["status"] == "done" and "steer-me please + and BANANA" in r["result"], r["result"]
+        assert len([x for x in srv.RUNS.values() if x["task"] == t["id"] and x["agent"] == agent]) == 1   # no new turn
+        if agent == "codex":
+            out = srv.steer_run(t["id"], "too late", agent="codex")    # nothing runs: the next turn instead
+            assert out["turns"] and "no agent" in out["why"]
+            (late,) = [x for x in wait_runs(t["id"]) if x["prompt"] == "too late"]
+            assert late["continues"] == r["id"] and "and BANANA" not in late["context"]   # its session has it
+    e = [x for x in srv.thread_read(t["id"]) if x.get("steer")]
+    assert [x["text"] for x in e] == ["and BANANA", "and BANANA"] and all(x["kind"] == "message" for x in e)
+    srv.CLAUDE_RUNS.close()
+
+
+def test_send_now_to_opencode_waits_for_its_turn(agents):
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.send_turns(t["id"], "hello", [{"agent": "opencode"}])
+    wait_runs(t["id"], 1)
+    out = srv.steer_run(t["id"], "next", agent="opencode")
+    assert out["turns"] and "run" not in out
+    runs = wait_runs(t["id"], 2)
+    assert runs[-1]["agent"] == "opencode" and runs[-1]["prompt"] == "next"
+    with pytest.raises(ValueError):
+        srv.steer_run(t["id"], "  ")
+
+
+def fake_graphify(home, monkeypatch):
+    """A stand-in for graphify's CLI: each call's folder and argv go to <home>/graphify-ran.txt; a query
+    answers one node, an update says it rebuilt. GRAPHIFY_BIN points at it."""
+    binary = home / "bin" / "graphify"
+    binary.parent.mkdir(exist_ok=True)
+    ran = home / "graphify-ran.txt"
+    binary.write_text(f'#!/bin/sh\necho "$PWD $*" >> "{ran}"\n'
+                      'case "$1" in query) echo "NODE steer_run() [src=server.py loc=L3708]";;\n'
+                      '                  update) echo "Rebuilt: 10 nodes, 2 edges";; esac\n')
+    binary.chmod(0o755)
+    monkeypatch.setenv("GRAPHIFY_BIN", str(binary))
+    return ran
+
+
+def test_a_fresh_run_gets_embers_map_of_the_folder_and_a_continued_one_does_not(agents):
+    """2026-11-30: a run that starts a fresh session gets Ember's own map of the folder (changed files
+    and what they touch, or the entry points when clean, and the tests); a run that continues a
+    session knows the folder already and gets none."""
+    repo = agents / "repo"
+    repo.mkdir()
+    git_repo(repo)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_app.py").write_text("from app import x\n")
+    for a in (["add", "."], ["commit", "-qm", "tests"]):
+        subprocess.run(["git", *a], cwd=repo, check=True)
+    clean = srv.task_put({"cwd": str(repo), "brief": "clean"})
+    a = srv.start_run(clean["id"], "codex", "first", model="gpt-x")
+    wait_runs(clean["id"], 1)
+    ctx = srv.RUNS[a["id"]]["context"]
+    assert "This folder is clean" in ctx and "- app.py [entry]: tested by tests/test_app.py" in ctx
+    assert "Test files (1): tests/test_app.py" in ctx and "graphify" not in ctx
+    (repo / "app.py").write_text("x = 2\n")
+    dirty = srv.task_put({"cwd": str(repo), "brief": "dirty"})
+    b = srv.start_run(dirty["id"], "codex", "first", model="gpt-x")
+    wait_runs(dirty["id"], 1)
+    ctx = srv.RUNS[b["id"]]["context"]
+    assert "This folder has uncommitted changes" in ctx and "- app.py (+1/-1) [entry]: tested by tests/test_app.py" in ctx
+    c = srv.start_run(dirty["id"], "codex", "second", model="gpt-x")
+    wait_runs(dirty["id"], 2)
+    assert srv.RUNS[c["id"]]["continues"] == b["id"] and "Ember's own index" not in srv.RUNS[c["id"]]["context"]
+    assert srv.project_map(str(agents / "nowhere")) == ""                 # never a reason not to start
+
+
+def test_graph_query_asks_the_folders_graph_and_an_edit_run_refreshes_it(agents, monkeypatch):
+    """graphify, through Ember (2026-11-30): a bounded query of a folder that has a graph; after a run
+    that could edit code, the graph is refreshed off the run's way (`graphify update`, no LLM)."""
+    repo = agents / "repo"
+    repo.mkdir()
+    git_repo(repo)
+    (repo / "graphify-out").mkdir()
+    (repo / "graphify-out" / "graph.json").write_text("{}")
+    ran = fake_graphify(agents.parent, monkeypatch)
+    here = str(repo.resolve())                                            # what Ember resolves the folder to
+    out = srv.mcp_graph_query({"cwd": str(repo), "question": " who calls steer_run ", "budget": 900})
+    assert "NODE steer_run()" in out["answer"]
+    assert f"{here} query who calls steer_run --budget 900" in ran.read_text()
+    srv.mcp_graph_query({"cwd": str(repo), "question": "x"})
+    assert "--budget 1500" in ran.read_text().splitlines()[-1]
+    plain = agents / "plain"
+    plain.mkdir()
+    with pytest.raises(ValueError, match="no graphify graph"):
+        srv.mcp_graph_query({"cwd": str(plain), "question": "x"})
+    with pytest.raises(ValueError):
+        srv.mcp_graph_query({"cwd": str(repo), "question": "  "})
+    with pytest.raises(ValueError, match="option"):
+        srv.mcp_graph_query({"cwd": str(repo), "question": "--graph /etc/x"})
+    monkeypatch.setattr(srv, "graphify_bin", lambda: None)
+    with pytest.raises(ValueError, match="not installed"):
+        srv.mcp_graph_query({"cwd": str(repo), "question": "x"})
+    calls = ran.read_text().count("\n")
+    assert calls == 2                                                     # the refusals ran nothing
+
+    binary = os.environ["GRAPHIFY_BIN"]
+    monkeypatch.setattr(srv, "graphify_bin", lambda: binary)
+    assert srv.graphify_refresh(str(repo)) is False                       # not git-ignored: it would show as edits
+    (repo / ".gitignore").write_text("graphify-out/\n")
+    t = srv.task_put({"cwd": str(repo), "brief": "x"})
+    srv.start_run(t["id"], "codex", "change app.py", model="gpt-x", mode="edit")
+    wait_runs(t["id"], 1)
+    for _ in range(100):                                                  # the refresh is on a thread of its own
+        if f"{here} update {here}" in (ran.read_text() if ran.exists() else ""):
+            break
+        time.sleep(0.1)
+    assert f"{here} update {here}" in ran.read_text() and not srv.GRAPHIFY_REFRESHING
+    srv.start_run(t["id"], "codex", "only read", model="gpt-x", mode="read")    # a read run edits nothing
+    wait_runs(t["id"], 2)
+    srv.start_run(srv.task_put({"cwd": str(plain), "brief": "no graph"})["id"], "codex", "edit", model="gpt-x", mode="edit")
+    time.sleep(0.5)
+    assert ran.read_text().count("update") == 1                            # nor does a folder without a graph
+    assert srv.graphify_refresh(str(plain)) is False
+
+
 def test_a_council_answers_independently_then_the_chair_synthesizes(agents):
     t = srv.task_put({"cwd": str(agents), "brief": "x"})
     out = srv.start_council(t["id"], "which is faster?", [{"agent": "codex", "model": "gpt-x"},

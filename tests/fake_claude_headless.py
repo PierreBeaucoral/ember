@@ -1,9 +1,12 @@
 """A stand-in for `claude -p --output-format stream-json --verbose` (Claude Code 2.1.332 shapes).
 
-Reads the prompt from stdin, appends {"argv", "flags", "stdin", "cwd"} as one JSON
+Reads the prompt from stdin (all of it, or with --input-format stream-json one user message per
+line, each next one a new turn after the result, until stdin closes; --replay-user-messages echoes
+each as it is taken in), appends {"argv", "flags", "stdin", "cwd"} as one JSON
 line to ~/claude-headless-ran.json, then prints stream-json lines: hook noise,
 system/init, a streamed text delta, the assistant text and a result with usage.
 The prompt steers it:
+    "steer-me"  a Bash tool_use, then waits up to 10 s for the next message and takes it into this turn
     "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
     "subagent"  an Agent tool_use whose sub-agent streams text and a Read (parent_tool_use_id set)
     "slow"      sleeps 30 s between lines (for Stop)
@@ -13,12 +16,14 @@ The prompt steers it:
 """
 import json
 import os
+import queue
 import sys
+import threading
 import time
 import uuid
 
 VARIADIC = {"--allowedTools", "--disallowedTools", "--mcp-config", "--tools"}
-BOOLEAN = {"-p", "--print", "--verbose", "--include-partial-messages", "--strict-mcp-config"}
+BOOLEAN = {"-p", "--print", "--verbose", "--include-partial-messages", "--strict-mcp-config", "--replay-user-messages"}
 
 
 def parse(args):
@@ -43,9 +48,31 @@ def parse(args):
     return flags
 
 
+def user_text(line):
+    content = json.loads(line)["message"]["content"]
+    return content if isinstance(content, str) else "".join(b.get("text", "") for b in content)
+
+
 def main():
     flags = parse(sys.argv[1:])
-    prompt = sys.stdin.read()
+    stream = flags.get("--input-format") == "stream-json"
+    inbox = queue.Queue()                       # stream-json: each user message as it comes; None at EOF
+    if stream:
+        def pump():
+            for line in sys.stdin:
+                if line.strip():
+                    inbox.put(user_text(line))
+            inbox.put(None)
+        threading.Thread(target=pump, daemon=True).start()
+        prompt = inbox.get()
+    else:
+        prompt = sys.stdin.read()
+    while prompt is not None:
+        turn(flags, prompt, inbox)
+        prompt = inbox.get() if stream else None
+
+
+def turn(flags, prompt, inbox):
     with open(os.path.join(os.path.expanduser("~"), "claude-headless-ran.json"), "a") as f:
         f.write(json.dumps({"argv": sys.argv[1:], "flags": flags, "stdin": prompt, "cwd": os.getcwd(),
                             "no_background": os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")}) + "\n")
@@ -71,6 +98,8 @@ def main():
     out({"type": "system", "subtype": "init", "session_id": sid, "model": model, "cwd": os.getcwd(),
          "tools": (flags.get("--tools") or ["Read"])[0].split(","),
          "permissionMode": flags.get("--permission-mode", "default"), "uuid": "u1"})
+    if "--replay-user-messages" in flags:
+        out({"type": "user", "isReplay": True, "session_id": sid, "message": {"role": "user", "content": prompt}})
     if "crash" in prompt:
         sys.stderr.write("fake claude: something broke\n")
         sys.exit(3)
@@ -104,6 +133,20 @@ def main():
             {"type": "tool_use", "id": "toolu_s", "name": "Read", "input": {"file_path": "draft.qmd"}}]}})
         out({"type": "user", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
             {"tool_use_id": "toolu_a", "type": "tool_result", "content": "score 91"}]}})
+    if "steer-me" in prompt:                # mid-turn: a tool runs, a message sent now joins this turn
+        out({"type": "assistant", "session_id": sid, "message": {"content": [
+            {"type": "tool_use", "id": "toolu_w", "name": "Bash", "input": {"command": "sleep 1"}}]}})
+        try:
+            more = inbox.get(timeout=10)
+        except queue.Empty:
+            more = ""
+        if more is None:                        # stdin closed: no more turns either
+            inbox.put(None)
+        if more:
+            out({"type": "user", "isReplay": True, "session_id": sid, "message": {"role": "user", "content": more}})
+            prompt += " + " + more
+        out({"type": "user", "session_id": sid, "message": {"content": [
+            {"tool_use_id": "toolu_w", "type": "tool_result", "content": ""}]}})
     text = "echo: " + prompt.strip()
     if "VERDICT" in prompt:
         text += "\nVERDICT: changes\nPlease rename x to count."

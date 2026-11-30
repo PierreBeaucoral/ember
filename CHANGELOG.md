@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **Send now, as Ctrl+X Ctrl+S in Claude Code.** While Claude Code or Codex answers you, **Ctrl+Enter** (on
+  macOS also ⌃X ⌃S) sends your message into the turn they are working on instead of after it; Enter still
+  waits for the turn. The box says so while it applies. Claude Code takes it in at its next step, or answers
+  it as a second turn if it was already writing its last words, and Ember waits for that answer before the
+  run ends (checked live with Claude Code 2.1.332). Codex takes it through its `turn/steer`. A message that
+  comes too late, or one for OpenCode, goes as the next turn: never lost. The message shows "sent now, into
+  its turn".
+
+- **A fresh session gets a map of the folder.** When an agent starts a new session in a task (not when it
+  continues one), Ember attaches up to 2,400 characters from its own file index: the uncommitted changes
+  and what each touches, used by and tested by, or the entry points of a clean folder, and the test files.
+  A folder with nothing to map (figures only) gets none, and a map that cannot be built never stops a run.
+
+- **graphify stays current and every agent can ask it.** After a run that could edit code, Ember runs
+  `graphify update` on the folder (code only, no AI model, about 5 s on Ember itself), only where Git
+  ignores `graphify-out/`, so it never shows up as the agent's edits. Agents Ember starts get a
+  `graph_query` tool (a bounded `graphify query`), and the folder map mentions it. graphify's update
+  renames communities after their main node when they change (Run `graphify label` to name them again
+  with a model) and backs up the earlier graph in a dated folder of `graphify-out/`.
+
+- **Full screen for PDF review.** **Full screen** in the review bar of a PDF fills the screen with the
+  review as it is: page, zoom, comments and pins stay. In a browser tab it uses the browser's full
+  screen; in the packaged app it covers the window. Esc leaves it.
+
 - **An agent's session survives an Ember restart.** Ember looked for the session to continue only in
   memory, so quitting Ember (or picking `opus` where the default had run) started the next message in a
   new session that got only a summary of the chat. The session is now saved in the task's conversation

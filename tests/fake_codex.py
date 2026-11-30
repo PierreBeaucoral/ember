@@ -3,8 +3,11 @@
 Just enough of the v2 protocol for Ember's contract tests: threads live in
 memory; turn/start echoes the text back as an agent message, and when the text
 contains "run" it first asks for a command approval and waits for the answer.
+Text with "steer-me" waits up to 10 s for a turn/steer and answers it in the same turn.
 A line "@write <path>: <text>" writes <text> (\\n = newline) to <path> under
 the thread's cwd first, as a fileChange item: real edits for workflow tests.
+FAKE_CODEX_STORE=<file> keeps the threads there like Codex's rollouts: a process that
+starts again (Ember restarted) finds them unloaded, and thread/resume loads one.
 """
 import os
 import re
@@ -14,10 +17,13 @@ import threading
 import uuid
 
 threads, out_lock = {}, threading.Lock()
+STORE = os.environ.get("FAKE_CODEX_STORE")      # the on-disk store, when the test wants one
+store_lock = threading.Lock()
 state = {"initialized": False}                  # like the real one: nothing before initialize
 SLOW_INIT = "--slow-init" in sys.argv           # answer initialize late: calls racing it must wait
 FAIL_ONCE = sys.argv[sys.argv.index("--fail-init-once") + 1] if "--fail-init-once" in sys.argv else None
 waiting = {}                                    # our approval request id -> Event + answer
+active = {}                                     # thread id -> (its running turn id, messages steered into it)
 
 
 def send(msg):
@@ -39,8 +45,36 @@ def thread_obj(t, turns=False):
             "status": {"type": "idle"}, "turns": t["turns"] if turns else []}
 
 
+def save():
+    """Write the threads to the store (none: nothing to keep across a restart)."""
+    if not STORE:
+        return
+    with store_lock:
+        tmp = STORE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(threads, f)
+        os.replace(tmp, STORE)
+
+
+def load():
+    """What a Codex that started again has: every thread of the store, none loaded."""
+    if STORE and os.path.exists(STORE):
+        with open(STORE) as f:
+            threads.update(json.load(f))
+        for t in threads.values():
+            t["loaded"] = False
+
+
 def run_turn(tid, turn, text):
     note("turn/started", threadId=tid, turn={"id": turn["id"], "items": [], "status": "inProgress"})
+    active[tid] = (turn["id"], [])
+    if "steer-me" in text:
+        import time
+        for _ in range(100):
+            if active[tid][1]:
+                break
+            time.sleep(0.1)
+        text = " + ".join([text] + active[tid][1])
     if "run" in text:
         rid = "appr-" + turn["id"][:8]
         ev = waiting[rid] = [threading.Event(), None]
@@ -71,6 +105,8 @@ def run_turn(tid, turn, text):
     turn["items"] += [{"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": text}]}, item]
     turn["status"] = "completed"
     note("item/completed", threadId=tid, turnId=turn["id"], item=item)
+    active.pop(tid, None)
+    save()
     note("turn/completed", threadId=tid, turn=turn)
 
 
@@ -113,6 +149,7 @@ def handle(msg):
              "model": p.get("model"), "provider": p.get("modelProvider"),
              "ember": {k: p.get(k) for k in ("developerInstructions", "config", "sandbox")}}
         threads[t["id"]] = t
+        save()
         res = {"thread": thread_obj(t)}
         note("thread/started", thread=thread_obj(t))
     elif m == "thread/resume":
@@ -120,6 +157,7 @@ def handle(msg):
             return send({"id": rid, "error": {"code": -32600, "message": "no rollout found for thread"}})
         threads[p["threadId"]]["loaded"] = True
         threads[p["threadId"]]["ember"] = {k: p.get(k) for k in ("developerInstructions", "config")}
+        save()
         res = {"thread": thread_obj(threads[p["threadId"]])}
     elif m == "turn/start":
         t = threads.get(p["threadId"])
@@ -129,8 +167,15 @@ def handle(msg):
         t["preview"] = t["preview"] or text
         turn = {"id": str(uuid.uuid4()), "items": [], "status": "inProgress"}
         t["turns"].append(turn)
+        save()
         res = {"turn": dict(turn)}
         threading.Thread(target=run_turn, args=(t["id"], turn, text), daemon=True).start()
+    elif m == "turn/steer":
+        a = active.get(p["threadId"])
+        if not a or a[0] != p.get("expectedTurnId"):
+            return send({"id": rid, "error": {"code": -32600, "message": "no active turn to steer"}})
+        a[1].append(p["input"][0]["text"])
+        res = {"turnId": a[0]}
     elif m == "turn/interrupt":
         res = {}
     elif m == "model/list":
@@ -161,6 +206,7 @@ if __name__ == "__main__":
         sys.exit(0)
     if "--unloaded" in sys.argv:                # pretend this process was restarted
         threads["old"] = {"id": "old", "cwd": "/w", "preview": "earlier", "turns": [], "loaded": False}
+    load()
     for line in sys.stdin:
         if line.strip():
             handle(json.loads(line))

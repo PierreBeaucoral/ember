@@ -15,7 +15,7 @@ import sys
 
 import pytest
 
-from test_browser import BROWSERS, ROOT, _page, ember, page, pin, png_with_box, serve  # noqa: F401
+from test_browser import BROWSERS, ROOT, _page, ember, git_repo, page, pin, png_with_box, serve  # noqa: F401
 
 
 def _open(page, path):
@@ -318,4 +318,123 @@ def test_other_screens_open_a_file_with_set_screen_and_leaving_keeps_the_panes_c
     page.evaluate("setLayout('panes')")
     page.evaluate("tkDraftChat('codex', %s)" % json.dumps(str(ember["home"] / "Beta")))
     assert page.locator("#tktext").is_visible()
+
+
+def _mark_at(page):
+    """The first pin's place, as a fraction of the marks layer (where it was put, whatever the zoom)."""
+    mk, layer = page.locator("#rvlayer .rvmark").first.bounding_box(), page.locator("#rvlayer").bounding_box()
+    return (mk["x"] - layer["x"]) / layer["width"], (mk["y"] - layer["y"]) / layer["height"]
+
+
+def test_a_pdf_goes_full_screen_and_back_with_its_page_zoom_and_comment(page, ember):
+    """Full screen for a PDF (2026-11-30): the review fills the screen as it is and leaves everything where
+    it was: the page, a chosen zoom, the comment and its pin. The window-filling fallback is forced here,
+    as in a packaged webview (no element fullscreen); a native one is followed out where the engine has it."""
+    pdf = ember["home"] / "Beta" / "doc.pdf"
+    pdf.write_bytes(four_page_pdf())
+    page.evaluate("() => { Element.prototype.requestFullscreen = () => Promise.reject(new Error('off here')); }")
+    _open(page, pdf)
+    page.wait_for_function("() => $('#rvpage').textContent === 'p. 1 / 4'", timeout=10000)
+    assert page.locator("#orFull").is_visible() and page.locator("#orFull").get_attribute("aria-pressed") == "false"
+    page.locator("#rvnext").click()
+    page.wait_for_function("() => $('#rvpage').textContent === 'p. 2 / 4'", timeout=10000)
+    pin(page, 0.3, 0.4)
+    page.keyboard.type("seen in full screen")
+    page.wait_for_function("() => $('#rvsaved').textContent === 'saved'", timeout=5000)
+    page.locator("#orZoomIn").click()                                 # a chosen zoom: it stays through full screen
+    page.wait_for_function("() => RV.zoom && $('#orZoomPct').textContent")
+    zoom = page.locator("#orZoomPct").inner_text()
+    before = page.evaluate("({rect: $('#reviewview').getBoundingClientRect().toJSON(), w: $('#rvimg').clientWidth,"
+                           " parent: $('#reviewview').parentElement.id})")
+    at = _mark_at(page)
+    assert abs(at[0] - 0.3) < 0.03 and abs(at[1] - 0.4) < 0.03
+    page.locator("#orFull").click()
+    page.wait_for_function("() => OR.full === 'window' && $('#reviewview').getBoundingClientRect().height >= innerHeight - 1")
+    r = page.evaluate("$('#reviewview').getBoundingClientRect().toJSON()")
+    vw, vh = page.evaluate("innerWidth"), page.evaluate("innerHeight")
+    assert (r["x"], r["y"], r["width"], r["height"]) == (0, 0, vw, vh)          # the whole window, nothing else
+    assert page.locator("#orFull").get_attribute("aria-pressed") == "true" and page.locator("#orFull").inner_text() == "Exit full screen"
+    assert page.evaluate("RV.page") == 2 and page.locator("#orZoomPct").inner_text() == zoom
+    assert page.evaluate("$('#reviewview').parentElement.id") == before["parent"]
+    at = _mark_at(page)                                               # the same zoom: the pin where it was put
+    assert abs(at[0] - 0.3) < 0.03 and abs(at[1] - 0.4) < 0.03
+    assert page.locator("#rvlist .comment-card textarea").input_value() == "seen in full screen"
+    page.locator("#orFull").focus()                                   # ← → still turn the pages (Safari does not focus a clicked button)
+    page.keyboard.press("ArrowRight")
+    page.wait_for_function("() => $('#rvpage').textContent === 'p. 3 / 4'", timeout=10000)
+    assert page.locator("#rvlayer .rvmark").first.is_hidden()         # that pin is on page 2
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_function("() => $('#rvpage').textContent === 'p. 2 / 4'", timeout=10000)
+    assert page.evaluate("$('#rvlayer .rvmark').style.display") == ""        # shown again (a point has no size: not "visible")
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => OR.full === null")
+    assert not page.evaluate("document.body.classList.contains('or-full')")
+    after = page.evaluate("$('#reviewview').getBoundingClientRect().toJSON()")
+    assert all(abs(after[k] - before["rect"][k]) < 1 for k in ("x", "y", "width", "height"))   # the same place in the app
+    assert page.evaluate("document.activeElement.id") == "orFull" and page.locator("#orFull").get_attribute("aria-pressed") == "false"
+    assert page.locator("#orZoomPct").inner_text() == zoom and page.evaluate("RV.page") == 2
+    # closing the review leaves full screen too: nothing stays covering the app
+    page.locator("#orFull").click()
+    page.wait_for_function("() => OR.full === 'window'")
+    page.locator("#rvclose").click()
+    page.wait_for_selector("#reviewview", state="hidden")
+    assert page.evaluate("OR.full === null && !document.body.classList.contains('or-full')")
+    saved = json.loads((pdf.parent / ".review" / "doc.pdf.json").read_text())
+    assert [(c["page"], c["text"]) for c in saved["comments"]] == [(2, "seen in full screen")]
+
+
+def test_full_screen_from_changes_returns_to_the_changeset_around_the_pdf(page, ember):
+    """Opened from Changes (the PDF in the centre of the changeset): full screen covers all of it and Esc
+    brings back that same layout, the Changes panel as it was."""
+    repo = ember["home"] / "Repo"
+    repo.mkdir()
+    (repo / "doc.pdf").write_bytes(four_page_pdf())
+    git_repo(repo)
+    (repo / "doc.pdf").write_bytes(four_page_pdf() + b"\n% changed\n")   # a changed output of the changeset
+    page.evaluate("() => { Element.prototype.requestFullscreen = () => Promise.reject(new Error('off here')); }")
+    page.evaluate("setLayout('task')")
+    tid = page.evaluate("api('/api/tasks', {cwd: %s, brief: 'check the pdf'})" % json.dumps(str(repo)))["id"]
+    page.evaluate("loadTasks()")
+    page.evaluate(f"openTask('{tid}')")
+    page.wait_for_function(f"() => TK.cur && TK.cur.id === '{tid}' && state.layout === 'task'")
+    page.evaluate("setScreen('output', {path: %s, task: %s})" % (json.dumps(str(repo / "doc.pdf")), json.dumps(tid)))
+    page.wait_for_function("() => $('#rvpage').textContent === 'p. 1 / 4'", timeout=10000)
+    page.wait_for_function("() => $('#gd').open && $('#gd').classList.contains('docked') && $('#reviewview').parentElement.id === 'chgout'"
+                           " && $('#gd').parentElement.id === 'scr-output'", timeout=10000)
+    files = page.locator("#gdfiles").inner_text()
+    gd = page.evaluate("$('#gd').getBoundingClientRect().toJSON()")
+    page.locator("#orFull").click()
+    page.wait_for_function("() => !!OR.full")
+    page.wait_for_function("() => $('#reviewview').getBoundingClientRect().top === 0 && $('#reviewview').getBoundingClientRect().left === 0")
+    assert page.evaluate("$('#reviewview').getBoundingClientRect().height") >= page.evaluate("innerHeight") - 1
+    assert page.evaluate("!!document.elementFromPoint(innerWidth - 5, 5).closest('#reviewview')")   # over the Changes panel
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => OR.full === null")
+    page.wait_for_function("() => $('#gd').open && $('#gd').classList.contains('docked') && $('#reviewview').parentElement.id === 'chgout'")
+    assert page.locator("#gdfiles").inner_text() == files
+    now = page.evaluate("$('#gd').getBoundingClientRect().toJSON()")
+    assert all(abs(now[k] - gd[k]) < 1 for k in ("x", "y", "width", "height"))
+    assert page.evaluate("$('#rvpage').textContent") == "p. 1 / 4"
+
+
+def test_a_native_fullscreen_is_followed_out_when_the_browser_leaves_it(page, ember):
+    """Where the engine has the Fullscreen API and allows it, the review goes truly full screen and the
+    browser's own exit (fullscreenchange) brings the window layout back; where it refuses, the fallback
+    holds. Either way the state ends consistent."""
+    pdf = ember["home"] / "Beta" / "doc.pdf"
+    pdf.write_bytes(four_page_pdf())
+    _open(page, pdf)
+    page.wait_for_function("() => $('#rvpage').textContent === 'p. 1 / 4'", timeout=10000)
+    page.locator("#orFull").click()
+    page.wait_for_function("() => !!OR.full")
+    if page.evaluate("OR.full") == "native":
+        assert page.evaluate("document.fullscreenElement && document.fullscreenElement.id") == "reviewview"
+        page.evaluate("document.exitFullscreen()")
+        page.wait_for_function("() => OR.full === null && !document.fullscreenElement")
+    else:
+        assert page.evaluate("OR.full") == "window" and not page.evaluate("document.fullscreenElement")
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => OR.full === null")
+    assert not page.evaluate("document.body.classList.contains('or-full')")
+    assert page.locator("#orFull").get_attribute("aria-pressed") == "false"
 
