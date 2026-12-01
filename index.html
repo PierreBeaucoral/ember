@@ -1708,10 +1708,19 @@
   #tkconv .run .cvmore { opacity:0; transition:opacity .15s; }
   #tkconv .run:hover .cvmore, #tkconv .run:focus-within .cvmore, #tkconv .run .cvmore[aria-expanded="true"] { opacity:1; }
   #tkconv .run .rbody { margin-top:6px; color:var(--fg); font-family:var(--serif); font-size:var(--fs-prose); line-height:1.62; max-width:66ch; }
-  .cvtyping { display:flex; gap:4px; padding:8px 0 2px; }
+  /* what a running agent does now (2026-12-01): under its last steps, the dots and one line, "Read notes.md ·
+     0:20 · 5 steps · 182k / 258k context" (cvNow); the clock ticks on its own timer between two polls */
+  .cvnow { margin:0; padding:8px 0 2px; color:var(--dim); font-family:var(--sans); font-size:var(--fs-meta); line-height:1.6; }
+  .cvtyping { display:inline-flex; gap:4px; margin-right:8px; vertical-align:middle; }
   .cvtyping i { width:6px; height:6px; border-radius:50%; background:var(--dim); animation:rdotpulse 1.2s ease-in-out infinite; }
   .cvtyping i:nth-child(2) { animation-delay:.2s; } .cvtyping i:nth-child(3) { animation-delay:.4s; }
+  .cvnow b { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom;
+             color:var(--fg); font-weight:550; }
+  .cvnow .stat { margin-left:5px; }
+  .cvnow .warn { color:var(--tool); }                 /* context near the window */
   .cvsteps { list-style:none; margin:6px 0 0; padding:0; font-family:var(--sans); display:flex; flex-direction:column; gap:1px; }
+  .cvsteps.sub { margin:0; padding-left:12px; border-left:1px solid var(--border); }   /* a sub-agent's steps, under its Task */
+  .cvstep.grp { flex-direction:column; align-items:stretch; gap:1px; }                  /* a Task row with its sub-agent's steps below */
   .cvstep { display:flex; align-items:center; gap:7px; min-width:0; color:var(--dim); font-size:var(--fs-meta); line-height:1.6; }
   .cvstep svg { width:13px; height:13px; flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
   .cvstep > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -3521,6 +3530,45 @@
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
+// Patch el's children to match `html` in place, so selection, open <details>, focus, hover and a button
+// being clicked survive a re-render. Children pair up in order; where the two lists disagree, an element
+// whose kind comes again further on is kept and the other side's node is inserted or dropped (a card's
+// first paragraph, first tool row or an approval request arrives above its Stop button: everything below
+// it stays the same nodes). Equal subtrees are left alone; the focused element keeps its own children.
+function morph(el, html){
+  const t = document.createElement("template"); t.innerHTML = html;
+  const kind = n => n.nodeType !== 3 ? n.nodeName : /\S/.test(n.nodeValue) ? "#text" : "#ws";
+  const ae = document.activeElement;
+  const sync = (a, b) => {
+    const old = [...a.childNodes], nu = [...b.childNodes];
+    const next = (list, from, k) => { for(let j = from; j < list.length; j++) if(list[j].nodeName === k) return j; return 1 / 0; };
+    let i = 0;
+    for(let j = 0; j < nu.length; j++){
+      const n = nu[j];
+      let o = old[i], placed = false;
+      while(o && kind(o) !== kind(n)){            // text never "comes again": only an element can be recognised further on
+        const keep = next(nu, j + 1, kind(o)) - j, gone = next(old, i + 1, kind(n)) - i;
+        if(keep <= gone && keep < 1 / 0){ a.insertBefore(n, o); placed = true; break; }   // n is new: o pairs with a later n
+        if(gone < 1 / 0){ a.removeChild(o); o = old[++i]; }                              // o is gone: n takes the next old node
+        else { a.replaceChild(n, o); i++; placed = true; break; }                         // neither kind comes again: a swap
+      }
+      if(placed) continue;
+      if(!o){ a.appendChild(n); continue; }
+      if(!o.isEqualNode(n)){
+        if(o.nodeType !== 1) o.nodeValue = n.nodeValue;
+        else {
+          for(const {name, value} of n.attributes) if(o.getAttribute(name) !== value) o.setAttribute(name, value);
+          for(const {name} of [...o.attributes]) if(!n.hasAttribute(name) && !(name === "open" && o.tagName === "DETAILS")) o.removeAttribute(name);
+          if(o.type === "checkbox") o.checked = n.checked;
+          if(o !== ae) sync(o, n);
+        }
+      }
+      i++;
+    }
+    for(; i < old.length; i++) a.removeChild(old[i]);
+  };
+  sync(el, t.content);
+}
 const YOU_INITIAL = "E";      // your avatar's letter in conversations and reviews
 // scrollIntoView's smooth motion, unless the person asked for less (the CSS guard can't reach JS)
 const smoothOrNot = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
@@ -11154,9 +11202,9 @@ const CV_VERB = {read: "Read", edit: "Edited", multiedit: "Edited", files: "Edit
                  bash: "Ran", command: "Ran", grep: "Searched", glob: "Listed", list: "Listed", ls: "Listed",
                  webfetch: "Fetched", websearch: "Searched the web for", task: "Ran agent", agent: "Ran agent",
                  todowrite: "Updated the to-do list"};
-// rich (the "Used N tools" list): a step with a file or a detail opens to show it: a command and its
-// output, a search and its results, an edit's diff; its file opens in the Files viewer
-function cvStep(s, rich, cwd){
+// a step's words, as its row and a running card's "now" line print them: the verb (CV_VERB) and the
+// target: a command without its shell wrapper, a file's base name when its path has no space
+function cvWords(s){
   const k = String(s.kind || ""), v = CV_VERB[k.toLowerCase()];
   let t = String(s.text || "").replace(/^ran\s+/, "");
   if(t.toLowerCase().startsWith(k.toLowerCase() + ":")) t = t.slice(k.length + 1);
@@ -11165,9 +11213,17 @@ function cvStep(s, rich, cwd){
   if(ran) t = t.replace(/^\/bin\/(?:ba|z)?sh -lc /, "").replace(/^(["'])([\s\S]*)\1$/, "$2").split("\n")[0];
   else if(k === "files") t = t.split(/,\s*/).map(path).join(", ");
   else t = path(t);
-  const verb = v || k.replace(/^mcp__/, "").replace(/__/g, " · ");
+  return {v, ran, verb: v || k.replace(/^mcp__/, "").replace(/__/g, " · "), t};
+}
+// a step still running: its row pulses and a running card's "now" line names it
+const cvLive = s => s.status === "started" || s.status === "inProgress";
+// rich (the "Used N tools" list): a step with a file or a detail opens to show it: a command and its
+// output, a search and its results, an edit's diff; its file opens in the Files viewer.
+// inner: HTML after the row, under it (cvRows: a sub-agent's steps)
+function cvStep(s, rich, cwd, inner){
+  const {v, ran, verb, t} = cvWords(s);
   const ic = ran ? CV_IC.play : /^(Read|Fetched)$/.test(v) ? CV_IC.file : /^(Edited|Wrote)$/.test(v) ? CV_IC.code : CV_IC.arrow;
-  const st = s.status === "error" || s.status === "failed" ? " bad" : s.status === "started" || s.status === "inProgress" ? " live" : "";
+  const st = s.status === "error" || s.status === "failed" ? " bad" : cvLive(s) ? " live" : "";
   const row = `${ic}<span>${s.sub ? "sub-agent · " : ""}<b>${esc(verb)}</b>${t && v !== "Updated the to-do list"
     ? " " + (ran ? `<code>${esc(t)}</code>` : esc(t)) : ""}${st === " bad" ? ` <em>failed</em>` : ""}</span>`;
   const title = `title="${esc(s.text || "")}${st === " bad" ? " (failed)" : ""}"`;
@@ -11175,9 +11231,66 @@ function cvStep(s, rich, cwd){
   const body = rich ? (paths.length ? `<div class="cvfiles">${paths.map(f => `<button type="button" class="cvlink" data-file="${esc(cvAbs(f, cwd))}"
       title="open ${esc(f)}">${CV_IC.file}${esc(baseName(f))}</button>`).join("")}</div>` : "")
     + (s.detail ? (s.fmt === "diff" ? cvDiff(s.detail) : `<pre>${esc(s.detail)}</pre>`) : "") : "";
-  return body ? `<li class="cvstep has${st}" ${title}><details><summary>${row}</summary>${body}</details></li>`
-    : `<li class="cvstep${st}" ${title}>${row}</li>`;
+  const grp = inner ? " grp" : "";
+  return body ? `<li class="cvstep has${grp}${st}" ${title}><details><summary>${row}</summary>${body}</details>${inner || ""}</li>`
+    : `<li class="cvstep${grp}${st}" ${title}>${row}${inner || ""}</li>`;
 }
+// the step that launches a sub-agent: Claude's Task / Agent tool
+const cvSpawns = s => /^(task|agent)$/i.test(String(s.kind || ""));
+// a step list as rows. A sub-agent's steps (sub: true) that come right after the Task/Agent step that
+// launched it nest under it, so the top level reads as the lead agent's actions; with no such step
+// before them (a list cut mid-group) they stay flat.
+// ponytail: the grouping is by order, not by parent id: parallel sub-agents interleave their steps after
+// the first Task, so they share one nest. Upgrade when steps carry the parent id.
+function cvRows(list, rich, cwd){
+  let h = "";
+  for(let i = 0; i < list.length; i++){
+    const s = list[i];
+    if(cvSpawns(s) && list[i + 1] && list[i + 1].sub){
+      let j = i + 1, sub = "";
+      while(j < list.length && list[j].sub) sub += cvStep(list[j++], rich, cwd);
+      h += cvStep(s, rich, cwd, `<ul class="cvsteps sub">${sub}</ul>`);
+      i = j - 1;
+    } else h += cvStep(s, rich, cwd);
+  }
+  return `<ul class="cvsteps">${h}</ul>`;
+}
+// a running card's elapsed time: m:ss, h:mm:ss over an hour (pure; tested)
+const fmtSince = s => {
+  s = Math.max(0, Math.floor(+s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, "0");
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + ss;
+};
+// context tokens as the "now" line prints them: fmtTok without a trailing ".0" (182k, not 182.0k)
+const fmtCtx = n => fmtTok(n).replace(/\.0+(?=[kM]$)/, "");
+// what a running agent does now: one line under its last steps. The dots, then "Read notes.md · 0:20 ·
+// 5 steps · 2 by sub-agents · 182k / 258k context": the step that runs (as its row words it), else
+// "Writing" once words came and no tool runs, else "Thinking"; "Needs you" while it waits on the person;
+// the limit when the provider refused the request. The clock (data-since: its start, epoch s) ticks on
+// its own timer between two polls. A <p>: morph pairs a card's children by tag name, and the line sits
+// where an approval box comes and goes, so its tag is one no other child of the card has.
+function cvNow(r, st, steps, asks){
+  const now = Date.now() / 1000, on = [...steps].reverse().find(cvLive), w = on ? cvWords(on) : null;
+  const doing = w ? (on.sub ? "sub-agent: " : "") + w.verb + (w.t && w.v !== "Updated the to-do list" ? " " + w.t : "")
+    : String(r.live || "").trim() ? "Writing" : "Thinking";
+  const sub = steps.filter(x => x.sub).length, ctx = r.ctx, tok = ctx && +ctx.context || 0, win = ctx && +ctx.window || 0;
+  const lim = r.limit && r.limit.status === "rejected" && r.limit.resets_at ? r.limit.resets_at - now : null;
+  return `<p class="cvnow" role="status"><span class="cvtyping" aria-hidden="true"><i></i><i></i><i></i></span>${[
+    `<b>${esc(doing)}</b>`,
+    r.started > 0 ? `<span data-since="${+r.started}" aria-live="off">${fmtSince(now - r.started)}</span>` : "",
+    steps.length ? `${steps.length} step${steps.length === 1 ? "" : "s"}` : "",
+    sub ? `${sub} by sub-agent${sub === 1 ? "" : "s"}` : "",
+    tok ? `<span${tok >= 200000 ? ' class="warn"' : ""}>${fmtCtx(tok)}${win ? " / " + fmtCtx(win) : ""} context</span>` : "",
+    asks.length || st === "asking" ? `<span class="stat needs">Needs you</span>` : "",
+    lim != null ? `Limit reached · ${fmtCountdown(lim)}` : "",
+  ].filter(Boolean).join(" · ")}</p>`;
+}
+// the elapsed clock of every running card: one timer for the whole page, started once here
+function tickSince(){
+  const now = Date.now() / 1000;
+  for(const el of document.querySelectorAll("[data-since]")) el.textContent = fmtSince(now - el.dataset.since);
+}
+poll(tickSince, 1000);
 const cvAbs = (f, cwd) => /^[~/]|^[A-Za-z]:[\\/]/.test(f) || !cwd ? f : joinPath(cwd, f);
 const cvDiff = d => `<div class="diff">${String(d).split("\n").map(l => `<div class="ln${/^(@@|\+\+\+ |--- |Index: |====)/.test(l) ? " hunk"
   : l[0] === "+" ? " add" : l[0] === "-" ? " del" : ""}">${esc(l) || " "}</div>`).join("")}</div>`;
@@ -11202,7 +11315,7 @@ function runCard(e, r, rep, compact){
   const usage = (rep && rep.usage) || r.usage;
   const asks = (THR.th.asks || []).filter(a => a.run === e.run);
   const name = tkName(e.agent), meta = runMeta(e);
-  const rows = (list, rich) => `<ul class="cvsteps">${list.map(x => cvStep(x, rich, e.cwd)).join("")}</ul>`;
+  const rows = (list, rich) => cvRows(list, rich, e.cwd), on = st === "running" || st === "asking";
   const n = steps.length, more = [files.length ? files.length + " file" + (files.length === 1 ? "" : "s") : "",
     checks.length ? checks.length + " check" + (checks.length === 1 ? "" : "s") + " (reported)" : "", elapsed].filter(Boolean).join(" · ");
   return `<article class="run cvmsg${THR.pick.has(e.run) ? " on" : ""}${TEAM.only && TEAM.only !== e.agent + "|" + (e.model || "") ? " tkother" : ""}" id="run-${esc(e.run)}" data-run="${esc(e.run)}">
@@ -11222,7 +11335,7 @@ function runCard(e, r, rep, compact){
     ${st === "asking" ? `<div class="tkask" style="margin-left:0"><b>${esc(tkName(e.by))} wants ${esc(name)} to edit files.</b>
       <span class="hact" style="margin:0"><button class="btn-primary" data-runallow="${esc(e.run)}">Allow</button>
       <button class="btn-quiet" data-runstop="${esc(e.run)}">Decline</button></span></div>` : ""}
-    ${st === "running" && n ? rows(steps.slice(-3)) : ""}${st === "running" ? `<span class="cvtyping" role="img" aria-label="${esc(name)} is working"><i></i><i></i><i></i></span>` : ""}
+    ${on && n ? rows(steps.slice(-3)) : ""}${on ? cvNow(r, st, steps, asks) : ""}
     <details class="cvused"><summary>${n ? `Used ${n} tool${n === 1 ? "" : "s"}` : "Details"}${more ? `<span> · ${more}</span>` : ""}</summary>
       <div class="act">
         <h5>Tool calls the agent reported</h5>${n ? rows(steps, true) : `<div class="na">none reported</div>`}
@@ -11359,7 +11472,7 @@ function renderThread(){
   const view = sc.getBoundingClientRect().top, kids = [...box.children];
   const i = kids.findIndex(c => c.getBoundingClientRect().bottom > view), y = i >= 0 ? kids[i].getBoundingClientRect().top : 0;
   keepInnerScroll(box, () => {
-    box.innerHTML = box._h = h;
+    morph(box, h); box._h = h;
     for(const d of box.querySelectorAll("details")) if(open.has(key(d))) d.open = true;
   });
   if(atEnd) sc.scrollTop = sc.scrollHeight;

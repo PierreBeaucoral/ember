@@ -507,6 +507,27 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("heat: all idle", heatLevel([0, 0])(0), 0);
 }
 
+/* ---------------- a running card: its clock and its context figure ---------------- */
+{
+  const fmtTok = (0, eval)(slice("const fmtTok = n =>", "const fmtDate = ts =>") + ";fmtTok");
+  const { fmtSince, fmtCtx } = (0, eval)("(function(fmtTok){" +
+    slice("const fmtSince = s => {", "// what a running agent does now") + "; return {fmtSince, fmtCtx};})")(fmtTok);
+  eq("since: m:ss", fmtSince(20), "0:20");
+  eq("since: starts at zero", fmtSince(0), "0:00");
+  eq("since: the last second of the minute", fmtSince(59), "0:59");
+  eq("since: 59:59", fmtSince(3599), "59:59");
+  eq("since: h:mm:ss over an hour", fmtSince(3600), "1:00:00");
+  eq("since: h:mm:ss", fmtSince(3725), "1:02:05");
+  eq("since: fractions of a second floor", fmtSince(65.9), "1:05");
+  eq("since: a start ahead of the clock never shows negative", fmtSince(-5), "0:00");
+  eq("since: nothing to show", fmtSince(undefined) + fmtSince(NaN), "0:000:00");
+  eq("ctx: fmtTok without its trailing .0", fmtCtx(182000), "182k");
+  eq("ctx: a fraction stays", fmtCtx(182500), "182.5k");
+  eq("ctx: a round million", fmtCtx(1e6), "1M");
+  eq("ctx: below a thousand, as is", fmtCtx(950), "950");
+  eq("ctx: nothing", fmtCtx(0), "0");
+}
+
 /* ---------------- hook events: "now doing" per project ---------------- */
 {
   const { applyEvents, nowMap, projectForCwd } = (0, eval)(
