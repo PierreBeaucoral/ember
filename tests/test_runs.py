@@ -609,6 +609,38 @@ def test_terminals_get_embers_tools_when_ember_serves(monkeypatch, tmp_path):
         srv.TERMS.clear()
 
 
+def test_a_task_terminal_routes_its_runs_to_that_task(monkeypatch, tasks_home, tmp_path):
+    """A Claude terminal opened from a task's chat (new, or resuming a linked session)
+    carries that task in EMBER_TASK: its runs land in the task's thread, not in the
+    folder's "launched from its terminal" task (2026-12-01)."""
+    seen = {}
+
+    class FakeTerm:
+        def __init__(self, argv, cwd, **kw):
+            seen["argv"] = argv
+            self.id, self.alive = "t", True
+    for k, v in {"PosixTerm": FakeTerm, "WindowsTerm": FakeTerm, "HAS_TERMINAL": True, "APP_DIR": tmp_path,
+                 "find_claude": lambda: "/bin/claude", "ember_prompt_args": lambda: [], "TERM_TOOLS": True}.items():
+        monkeypatch.setattr(srv, k, v)
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "annotate",
+                      "link": {"provider": "claude", "id": "sess-1"}})
+
+    def task_env(**kw):
+        srv.TERMS.clear()
+        srv.start_term(kw.pop("kind", "claude"), str(tasks_home), **kw)
+        a = seen["argv"]
+        return json.loads(srv.Path(a[a.index("--mcp-config") + 1]).read_text())["mcpServers"]["ember"]["env"]["EMBER_TASK"]
+    try:
+        assert task_env(task=t["id"]) == t["id"]                           # new chat from the task
+        assert task_env(kind="resume", session_id="sess-1") == t["id"]     # resume finds its task
+        assert task_env(kind="resume", session_id="other") == ""            # unlinked: folder fallback
+        assert task_env() == ""                                             # plain terminal
+        with pytest.raises(ValueError):
+            task_env(task="000000000000")                                   # no such task
+    finally:
+        srv.TERMS.clear()
+
+
 def test_opencode_default_is_a_downloaded_local_model():
     """OpenCode's own default can be a catalogue model that is not downloaded (2026-11-27:
     lmstudio/qwen/qwen3-coder-30b): the run must name a model that is on disk, loaded first."""

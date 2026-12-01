@@ -7995,7 +7995,18 @@ def claude_argv(resume=None, prompt=None, opts=None):
     return argv
 
 
-def start_term(kind, cwd, session_id=None, prompt=None, cols=100, rows=30, opts=None):
+def term_task(task, kind, session_id):
+    """The task a terminal agent works for: the one the page names, else (a resume)
+    the task its session is linked to; "" outside any task."""
+    if task:
+        return task_get(task)["id"]
+    if kind == "resume" and session_id:
+        return next((t["id"] for t in tasks_load() if not t.get("archived")
+                     and any(r.get("id") == session_id for r in t.get("sessions") or [])), "")
+    return ""
+
+
+def start_term(kind, cwd, session_id=None, prompt=None, cols=100, rows=30, opts=None, task=None):
     if not HAS_TERMINAL:
         raise NotImplementedError(
             "no pseudo-terminal available: " + (winconpty.unsupported_reason()
@@ -8029,10 +8040,12 @@ def start_term(kind, cwd, session_id=None, prompt=None, cols=100, rows=30, opts=
     else:
         raise ValueError(f"unknown terminal kind: {kind}")
     # Ember's tools (ember_mcp.py): an agent in a terminal can ask another agent to work;
-    # its runs land in a task for this folder. Not through a Windows .cmd shim (quoting).
+    # its runs land in the task it works for, else in a task for this folder.
+    # Not through a Windows .cmd shim (quoting).
     if TERM_TOOLS and kind in ("claude", "resume", "codex") and not is_cmd_shim(argv[0]):
         try:
-            f, entry = mcp_config_for("", cwd, "codex" if kind == "codex" else "claude")
+            f, entry = mcp_config_for(term_task(task, kind, session_id), cwd,
+                                      "codex" if kind == "codex" else "claude")
             if kind == "codex":
                 toml = lambda v: json.dumps(v)                       # a JSON string or list is TOML too
                 envt = "{" + ", ".join(f"{k} = {toml(v)}" for k, v in entry["env"].items()) + "}"
@@ -8956,7 +8969,7 @@ class Handler(BaseHTTPRequestHandler):
                 t = start_term(kind, cwd, sid, prompt=prompt,
                                cols=body.get("cols", 100),
                                rows=body.get("rows", 30),
-                               opts=body.get("options"))
+                               opts=body.get("options"), task=body.get("task"))
                 self._json({"id": t.id, "label": t.label, "cwd": t.cwd,
                             "argv": t.argv, "sid": getattr(t, "sid", None),
                             "notes": getattr(t, "notes", [])})

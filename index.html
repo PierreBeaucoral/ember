@@ -6164,7 +6164,7 @@ async function openTerm(kind, opts = {}){
     const r = await fetch("/api/term/start", {method:"POST",
       headers:authHeaders({"Content-Type":"application/json"}),
       body: JSON.stringify({kind, project: opts.project, session: opts.session,
-                            cwd: opts.cwd, prompt: opts.prompt,
+                            cwd: opts.cwd, prompt: opts.prompt, task: opts.task,
                             options: opts.options || (kind === "claude" ? chatOptsFor(opts) : undefined),
                             cols: term.cols, rows: term.rows})});
     info = await r.json();
@@ -10466,7 +10466,7 @@ $("#tkcomposer").onsubmit = async ev => {
         await sendInput(x, text.replace(/\s*\n\s*/g, " ") + "\r");
       } else {
         const p = state.projects.find(x => normPath(x.path) === normPath(tkDir(t)));
-        const nt = p ? await openTerm("resume", {project: p.slug, session: s.id, label: "claude · " + t.title})
+        const nt = p ? await openTerm("resume", {project: p.slug, session: s.id, task: t.id, label: "claude · " + t.title})
                      : null;
         if(!nt){ await tkStartAgent(t, "claude", text); return; }
         await new Promise(r => setTimeout(r, 1500));          // let it draw its prompt
@@ -10805,7 +10805,7 @@ async function tkStartAgent(t, agent, text, model){
     TK.localModel = null;
   } else {
     TK.sel = null;
-    const o = {cwd: tkDir(t), prompt: text, label: "claude · " + t.title};
+    const o = {cwd: tkDir(t), prompt: text, task: t.id, label: "claude · " + t.title};
     if(model) o.options = Object.assign(chatOptsFor(o), {model});
     const term = await openTerm("claude", o);
     if(!term || !term.sid) throw new Error("Claude Code did not start");
