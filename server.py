@@ -3119,7 +3119,7 @@ def run_public(r):
     """What the page and ember_mcp.py see of a run."""
     keys = ("id", "task", "agent", "model", "where", "mode", "by", "council", "role", "status", "started",
             "ended", "result", "error", "live", "steps", "session", "usage", "continues", "cwd", "worktree",
-            "revision", "loop")
+            "revision", "loop", "ctx", "limit")
     out = {k: r.get(k) for k in keys}
     if r.get("status") not in ("running", "asking") and out["steps"]:   # the reply entry has the details
         out["steps"] = [{k: v for k, v in x.items() if k != "detail"} for x in out["steps"]]
@@ -3615,6 +3615,17 @@ def run_follow(r):
                         failed = turn.get("status") == "failed"
                         return run_end(r, "failed" if failed else "done", result="\n\n".join(texts) or r["live"],
                                        error=((turn.get("error") or {}).get("message") if failed else None))
+                    elif e["method"] == "thread/tokenUsage/updated":   # live: one API request's usage
+                        tu, old = p.get("tokenUsage") or {}, r.get("ctx") or {}
+                        last = tu.get("last") or {}
+                        r["ctx"] = {"context": last.get("inputTokens") or 0,     # cached tokens are part of it
+                                    "output": old.get("output", 0) + (last.get("outputTokens") or 0)
+                                              + (last.get("reasoningOutputTokens") or 0),
+                                    "requests": old.get("requests", 0) + 1, "window": tu.get("modelContextWindow")}
+                    elif e["method"] == "account/rateLimits/updated":   # no threadId: every Codex run hears it
+                        rl = p.get("rateLimits") or {}
+                        r["limit"] = codex_limit_view(rl)
+                        _codex_usage.update(t=time.time(), v=codex_limits_view(rl))   # what the Usage pane reads
                     elif e["method"] == "ember/disconnected":
                         return run_end(r, "failed", error="Codex stopped")
                 runs_bump()
@@ -3627,6 +3638,19 @@ def run_follow(r):
                     p = e["params"]
                     if e["method"] == "message.part.delta":
                         r["live"] += p.get("delta") or ""
+                    elif e["method"] == "message.updated" and (p.get("info") or {}).get("role") == "assistant":
+                        # live: a message's tokens (zeros until the model answered; the same message is
+                        # updated several times): one message is one request, the latest figures count
+                        info = p["info"]
+                        tk = info.get("tokens") or {}
+                        cache = tk.get("cache") or {}
+                        context = (tk.get("input") or 0) + (cache.get("read") or 0) + (cache.get("write") or 0)
+                        out = (tk.get("output") or 0) + (tk.get("reasoning") or 0)
+                        if context + out > 0:
+                            outs = r.setdefault("_outs", {})      # message id -> its output + reasoning, the latest
+                            outs[info.get("id")] = out
+                            r["ctx"] = {"context": context, "output": sum(outs.values()),
+                                        "requests": len(outs), "window": None}     # OpenCode's window: not known here
                     elif e["method"] == "message.part.updated" and (p.get("part") or {}).get("type") == "tool":
                         part = p["part"]
                         st = (part.get("state") or {})
@@ -3687,6 +3711,12 @@ def run_follow(r):
                                 if "detail" not in s:       # a command or search: now with its output
                                     d, f = tool_detail(s.get("kind"), inputs.get(p.get("id")), p.get("text") or "")
                                     give_detail(r, s, d, f)
+                    elif m == "claude/usage":       # live: one API message; its context is the latest
+                        old = r.get("ctx") or {}
+                        r["ctx"] = {"context": p["context"], "output": old.get("output", 0) + p["output"],
+                                    "requests": old.get("requests", 0) + 1, "window": None}    # Claude's window: not known here
+                    elif m == "claude/limit":       # the latest word on the account's limits
+                        r["limit"] = {"status": p.get("status"), "type": p.get("type"), "resets_at": p.get("resets_at")}
                     elif m == "claude/done":
                         r["usage"] = p.get("usage")
                         return run_end(r, "failed" if p.get("is_error") else "done",
@@ -4747,13 +4777,30 @@ def codex_usage():
     if not c.alive() and not any(r["provider"] == "codex" for t in tasks_load() for r in t["sessions"]):
         return {"found": True, "idle": True}
     r = c.request("account/rateLimits/read", None) or {}
-    rl = r.get("rateLimits") or {}
-    wins = [{"used": w.get("usedPercent"), "mins": w.get("windowDurationMins"), "resets_at": w.get("resetsAt")}
-            for w in (rl.get("primary"), rl.get("secondary")) if w]
-    v = {"found": True, "plan": rl.get("planType"), "windows": wins,
-         "reached": rl.get("rateLimitReachedType"), "credits": rl.get("credits")}
+    v = codex_limits_view(r.get("rateLimits") or {})
     _codex_usage.update(t=time.time(), v=v)
     return v
+
+
+def codex_limits_view(rl):
+    """Codex's rateLimits object (account/rateLimits/read's, or an account/rateLimits/updated
+    notification's) as the Usage pane reads it."""
+    wins = [{"used": w.get("usedPercent"), "mins": w.get("windowDurationMins"), "resets_at": w.get("resetsAt")}
+            for w in (rl.get("primary"), rl.get("secondary")) if w]
+    return {"found": True, "plan": rl.get("planType"), "windows": wins,
+            "reached": rl.get("rateLimitReachedType"), "credits": rl.get("credits")}
+
+
+def codex_limit_view(rl):
+    """A run's limit (run_public's limit) from the same rateLimits object: Codex's own word on
+    the status, and the window that matters: a full one when rejected, else the most used."""
+    wins = [w for w in (rl.get("primary"), rl.get("secondary")) if w]
+    w = max([w for w in wins if (w.get("usedPercent") or 0) >= 100] or wins,
+            key=lambda w: w.get("usedPercent") or 0, default={})
+    mins = w.get("windowDurationMins")
+    return {"status": "rejected" if rl.get("rateLimitReachedType") else "allowed",
+            "type": {300: "five_hour", 10080: "seven_day"}.get(mins, f"{mins}m") if mins else None,
+            "resets_at": w.get("resetsAt")}
 
 
 # ---------------------------------------------------------------- subscriptions

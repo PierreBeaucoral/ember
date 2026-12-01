@@ -6,11 +6,14 @@ routes opencode_client.py uses, with the shapes the real server sent.
 A prompt is echoed back ("echo: <text>") by model ollama/qwen-fake, whose API
 is on 127.0.0.1 (so Ember labels it local). A prompt containing "run" first
 asks permission for bash `make test` and waits for the answer.
+An assistant message is announced (message.updated) as the real one does: created
+with zero tokens, then with the figures so far, then its final ones (TOKENS).
 Test hooks: POST /fake/drop closes every event stream; with ?hold=1 new ones
 are refused until POST /fake/release (events in between are lost, as in a
 real drop). FAKE_OPENCODE_VERSION overrides the version it reports.
 """
 import base64
+import copy
 import itertools
 import json
 import os
@@ -34,6 +37,9 @@ perms = {}              # id -> [request, threading.Event, reply]
 subs = []               # queues of the open event streams
 hold = threading.Event()
 last_update = 0
+NO_TOKENS = {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}   # every message is created with these
+TOKENS = {"input": 5314, "output": 2555, "reasoning": 0, "cache": {"read": 132672, "write": 0},
+          "total": 140541}               # an assistant message's final info.tokens, as the real one reports them
 
 
 def nid(prefix):
@@ -49,8 +55,9 @@ def updated_ms():
 
 
 def emit(directory, type_, props):
+    # a snapshot, as a published event is: the caller may change its object afterwards
     ev = {"directory": directory, "project": "global",
-          "payload": {"id": nid("evt"), "type": type_, "properties": props}}
+          "payload": {"id": nid("evt"), "type": type_, "properties": copy.deepcopy(props)}}
     with lock:
         for q in subs:
             q.put(ev)
@@ -76,9 +83,11 @@ def _turn(sid, directory, text, system=None):
     emit(directory, "message.updated", {"sessionID": sid, "info": user["info"]})
     emit(directory, "message.part.updated", {"sessionID": sid, "part": user["parts"][0], "time": 1})
     msg = {"info": {"id": nid("msg"), "sessionID": sid, "role": "assistant", "time": {"created": 2},
-                    "providerID": model["providerID"], "modelID": model["id"], "mode": "build", "agent": "build"},
+                    "providerID": model["providerID"], "modelID": model["id"], "mode": "build", "agent": "build",
+                    "cost": 0, "tokens": NO_TOKENS},
            "parts": []}
     s["messages"].append(msg)
+    emit(directory, "message.updated", {"sessionID": sid, "info": msg["info"]})
     reply = "echo: " + text
     if "run" in text:
         pid = nid("per")
@@ -105,13 +114,16 @@ def _turn(sid, directory, text, system=None):
                                            "partID": reasoning["id"], "field": "text", "delta": "thinking…"})
     part = {"id": nid("prt"), "type": "text", "text": "", "time": {"start": 3}}
     emit(directory, "message.part.updated", {"sessionID": sid, "part": dict(part), "time": 3})
-    for chunk in (reply[:6], reply[6:]):
+    for n, chunk in enumerate((reply[:6], reply[6:])):
         emit(directory, "message.part.delta", {"sessionID": sid, "messageID": msg["info"]["id"],
-                                               "partID": part["id"], "field": "text", "delta": chunk})
+                                                "partID": part["id"], "field": "text", "delta": chunk})
         time.sleep(0.05)
+        if n == 0:                  # the figures so far: the same message, updated again at the end
+            msg["info"]["tokens"] = dict(TOKENS, output=1200)
+            emit(directory, "message.updated", {"sessionID": sid, "info": msg["info"]})
     part.update(text=reply, time={"start": 3, "end": 4})
     msg["parts"].append(part)
-    msg["info"].update(time={"created": 2, "completed": 4}, finish="stop")
+    msg["info"].update(time={"created": 2, "completed": 4}, finish="stop", tokens=dict(TOKENS))
     emit(directory, "message.part.updated", {"sessionID": sid, "part": part, "time": 4})
     emit(directory, "message.updated", {"sessionID": sid, "info": msg["info"]})
     emit(directory, "session.status", {"sessionID": sid, "status": {"type": "idle"}})

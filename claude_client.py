@@ -43,18 +43,23 @@ keys only, one line each; the reader uses the ones marked *:
   * stream_event          {type, event: {type: content_block_delta, index,
                            delta: {type: text_delta, text}}, session_id, parent_tool_use_id}
                           (also message_start, content_block_start/stop, message_delta, message_stop)
-  * assistant             {type, message: {content: [{type: text, text}
-                           | {type: tool_use, id, name, input} | {type: thinking, ...}]},
+  * assistant             {type, message: {id, usage: {input_tokens, cache_creation_input_tokens,
+                           cache_read_input_tokens, output_tokens, service_tier},
+                           content: [{type: text, text} | {type: tool_use, id, name, input}
+                           | {type: thinking, ...}]},
                            session_id, parent_tool_use_id}
   * user                  {type, message: {content: [{type: tool_result, tool_use_id,
                            content: str | [{type: text, text}], is_error?}]},
                            tool_use_result, tool_result_meta}
-    rate_limit_event      {type, rate_limit_info, session_id}
+  * rate_limit_event      {type, rate_limit_info: {status: allowed | rejected, resetsAt,
+                           rateLimitType: five_hour | seven_day, ...}, session_id}
   * result/success        {type, subtype, is_error, result, duration_ms, num_turns, usage,
                            total_cost_usd, permission_denials[], stop_reason, session_id, ...}
 
 A refused tool arrives as a tool_result with is_error true (and a
 system/permission_denied line, and an entry in result.permission_denials).
+One API message arrives over several assistant lines with the same message.id
+and usage: its usage is reported once per id (claude/usage), the lead's only.
 """
 import collections
 import json
@@ -323,7 +328,16 @@ class Runs:
             if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
                 self._event("claude/delta", {"run": rid, "text": d.get("text", "")})
         elif kind == "assistant":
-            for b in (msg.get("message") or {}).get("content") or []:
+            m = msg.get("message") or {}
+            mid = m.get("id")
+            seen = st.setdefault("_msgs", set())  # message ids already reported: one API message, several lines
+            if mid and not sub and mid not in seen:
+                seen.add(mid)
+                u = m.get("usage") or {}
+                self._event("claude/usage", {"run": rid, "context": sum(u.get(k) or 0 for k in (
+                    "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")),
+                    "output": u.get("output_tokens") or 0})
+            for b in m.get("content") or []:
                 if b.get("type") == "text" and b.get("text") and not sub:
                     self._event("claude/text", {"run": rid, "text": b["text"]})
                 elif b.get("type") == "tool_use":
@@ -340,6 +354,10 @@ class Runs:
                                                        "ok": not b.get("is_error"),
                                                        "brief": brief(b.get("content")),
                                                        "text": block_text(b.get("content"))[:16000]})
+        elif kind == "rate_limit_event":
+            info = msg.get("rate_limit_info") or {}
+            self._event("claude/limit", {"run": rid, "status": info.get("status"), "type": info.get("rateLimitType"),
+                                         "resets_at": info.get("resetsAt")})
         elif kind == "result":
             failed = bool(msg.get("is_error"))
             with st["_io"]:

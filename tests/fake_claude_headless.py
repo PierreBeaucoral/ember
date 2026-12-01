@@ -5,7 +5,9 @@ line, each next one a new turn after the result, until stdin closes; --replay-us
 each as it is taken in), appends {"argv", "flags", "stdin", "cwd"} as one JSON
 line to ~/claude-headless-ran.json, then prints stream-json lines: hook noise,
 system/init, a streamed text delta, the assistant text and a result with usage.
-The prompt steers it:
+Each assistant line is one API message: message.id (one message over several lines
+keeps its id) and message.usage (USAGE); a rate_limit_event line (allowed) comes
+before the result. The prompt steers it:
     "steer-me"  a Bash tool_use, then waits up to 10 s for the next message and takes it into this turn
                 ("deaf" too: takes it but never echoes nor answers it)
     "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
@@ -25,6 +27,9 @@ import uuid
 
 VARIADIC = {"--allowedTools", "--disallowedTools", "--mcp-config", "--tools"}
 BOOLEAN = {"-p", "--print", "--verbose", "--include-partial-messages", "--strict-mcp-config", "--replay-user-messages"}
+USAGE = {"input_tokens": 3, "cache_creation_input_tokens": 1200, "cache_read_input_tokens": 45000,
+         "output_tokens": 210, "service_tier": "standard"}     # message.usage, as Claude Code 2.1.332 reports it
+RESETS_AT = 1791478200                                          # a rate_limit_event's resetsAt (epoch seconds)
 
 
 def parse(args):
@@ -94,6 +99,9 @@ def turn(flags, prompt, inbox):
         if slow:
             time.sleep(30)
 
+    def api(mid, content, **kw):      # an assistant line: one API message, its id and its usage
+        out({"type": "assistant", "session_id": sid, "message": {"id": mid, "usage": USAGE, "content": content}, **kw})
+
     out({"type": "system", "subtype": "hook_started", "hook_event": "SessionStart", "hook_id": "h1",
          "hook_name": "SessionStart:startup", "session_id": sid, "uuid": "u0"})
     out({"type": "system", "subtype": "init", "session_id": sid, "model": model, "cwd": os.getcwd(),
@@ -110,33 +118,34 @@ def turn(flags, prompt, inbox):
         out({"type": "mystery", "x": 1})
         out({"type": "assistant", "message": {"content": "not a list"}})
     if "read" in prompt:
-        out({"type": "assistant", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
+        api("msg_1", [
             {"type": "thinking", "thinking": "", "signature": "x"},
             {"type": "tool_use", "id": "toolu_1", "name": "Read",
-             "input": {"file_path": os.path.join(os.getcwd(), "note.txt")}}]}})
+             "input": {"file_path": os.path.join(os.getcwd(), "note.txt")}}], parent_tool_use_id=None)
         out({"type": "user", "session_id": sid, "message": {"content": [
             {"tool_use_id": "toolu_1", "type": "tool_result", "content": "1\thello file contents\n"}]}})
-        out({"type": "assistant", "session_id": sid, "message": {"content": [
+        api("msg_2", [
             {"type": "tool_use", "id": "toolu_2", "name": "Bash",
-             "input": {"command": "touch made.txt", "description": "Create made.txt"}}]}})
+             "input": {"command": "touch made.txt", "description": "Create made.txt"}}])
         out({"type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_2"})
         out({"type": "user", "session_id": sid, "message": {"content": [
             {"tool_use_id": "toolu_2", "type": "tool_result", "is_error": True,
              "content": [{"type": "text", "text": "Permission to use Bash has been denied."}]}]}})
     if "subagent" in prompt:                # an Agent tool_use; the sub-agent's lines carry parent_tool_use_id
-        out({"type": "assistant", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
+        api("msg_a", [
             {"type": "tool_use", "id": "toolu_a", "name": "Agent",
-             "input": {"subagent_type": "writer-critic", "description": "Critique the draft", "prompt": "x"}}]}})
+             "input": {"subagent_type": "writer-critic", "description": "Critique the draft", "prompt": "x"}}],
+            parent_tool_use_id=None)
         out({"type": "stream_event", "session_id": sid, "parent_tool_use_id": "toolu_a", "event": {
             "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "SUBTEXT "}}})
-        out({"type": "assistant", "session_id": sid, "parent_tool_use_id": "toolu_a", "message": {"content": [
+        api("msg_s", [
             {"type": "text", "text": "SUBTEXT the critic's own words"},
-            {"type": "tool_use", "id": "toolu_s", "name": "Read", "input": {"file_path": "draft.qmd"}}]}})
+            {"type": "tool_use", "id": "toolu_s", "name": "Read", "input": {"file_path": "draft.qmd"}}],
+            parent_tool_use_id="toolu_a")
         out({"type": "user", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
             {"tool_use_id": "toolu_a", "type": "tool_result", "content": "score 91"}]}})
     if "steer-me" in prompt:                # mid-turn: a tool runs, a message sent now joins this turn
-        out({"type": "assistant", "session_id": sid, "message": {"content": [
-            {"type": "tool_use", "id": "toolu_w", "name": "Bash", "input": {"command": "sleep 1"}}]}})
+        api("msg_w", [{"type": "tool_use", "id": "toolu_w", "name": "Bash", "input": {"command": "sleep 1"}}])
         try:
             more = inbox.get(timeout=10)
         except queue.Empty:
@@ -156,8 +165,9 @@ def turn(flags, prompt, inbox):
     if "--include-partial-messages" in flags:
         out({"type": "stream_event", "session_id": sid, "event": {
             "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text[:6]}}})
-    out({"type": "assistant", "session_id": sid, "message": {"content": [{"type": "text", "text": text}]}})
-    out({"type": "rate_limit_event", "rate_limit_info": {}, "session_id": sid})
+    api("msg_z", [{"type": "text", "text": text}])
+    out({"type": "rate_limit_event", "session_id": sid, "rate_limit_info": {
+        "status": "allowed", "resetsAt": RESETS_AT, "rateLimitType": "five_hour", "isUsingOverage": False}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": text, "duration_ms": 1234,
          "num_turns": 1, "session_id": sid, "permission_denials": [], "total_cost_usd": 0.01,
          "usage": {"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": 0}})
