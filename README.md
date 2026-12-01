@@ -127,7 +127,8 @@ into any session in an embedded terminal.
     When the project has a graphify graph (`graphify-out/graph.html`), a **graphify** tab shows
     it: functions, classes and concepts by community (its age and **Rebuild with /graphify** above
     it). After a run that could edit code, Ember refreshes its code part (`graphify update`, no AI
-    model, a few seconds) when Git ignores `graphify-out/`; the semantic part waits for a rebuild.
+    model, a few seconds) when Git ignores `graphify-out/` and graphify named the communities itself
+    (a model's names would be replaced); otherwise, and for the semantic part, Rebuild.
     The agents you start in a task can ask the graph through Ember's `graph_query` tool. Ember's own tabs
     are live and file by file.
 - **Codex** runs through its own App Server (the CLI, or the one inside the ChatGPT app):
@@ -171,6 +172,8 @@ into any session in an embedded terminal.
   message. Asking the same agent and model again continues its session, after an Ember restart
   too (`opus` and the default count as the model Claude Code reported). A session that cannot
   continue (its transcript is gone) starts once more, fresh, with the conversation so far.
+  Switching between read-only and **Can edit files** keeps the session; each turn gets its mode's
+  tools. A council member gets the conversation before the council, never another member's answer.
 - Each answer is a card: agent · model · local or hosted · read-only or can edit · asked by
   you or by an agent. Stop, approvals and **Send on…** (pass the answer to another agent) are
   on the card.

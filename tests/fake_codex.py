@@ -2,13 +2,16 @@
 
 Just enough of the v2 protocol for Ember's contract tests: threads live in
 memory; turn/start echoes the text back as an agent message, and when the text
-contains "run" it first asks for a command approval and waits for the answer.
+contains "run" it first asks for a command approval (id: a number, as the real one) and waits for the answer.
 Text with "steer-me" waits up to 10 s for a turn/steer and answers it in the same turn.
+turn/start with sandboxPolicy (a turn in the other mode) records it as the thread's sandbox, unless
+--no-sandbox-policy refuses it (a Codex without the field).
 A line "@write <path>: <text>" writes <text> (\\n = newline) to <path> under
 the thread's cwd first, as a fileChange item: real edits for workflow tests.
 FAKE_CODEX_STORE=<file> keeps the threads there like Codex's rollouts: a process that
 starts again (Ember restarted) finds them unloaded, and thread/resume loads one.
 """
+import itertools
 import os
 import re
 import json
@@ -23,6 +26,7 @@ state = {"initialized": False}                  # like the real one: nothing bef
 SLOW_INIT = "--slow-init" in sys.argv           # answer initialize late: calls racing it must wait
 FAIL_ONCE = sys.argv[sys.argv.index("--fail-init-once") + 1] if "--fail-init-once" in sys.argv else None
 waiting = {}                                    # our approval request id -> Event + answer
+APPROVAL_IDS = itertools.count()                 # like the real one: a server request's id is a number (0, 1, …)
 active = {}                                     # thread id -> (its running turn id, messages steered into it)
 
 
@@ -76,7 +80,7 @@ def run_turn(tid, turn, text):
             time.sleep(0.1)
         text = " + ".join([text] + active[tid][1])
     if "run" in text:
-        rid = "appr-" + turn["id"][:8]
+        rid = next(APPROVAL_IDS)
         ev = waiting[rid] = [threading.Event(), None]
         send({"id": rid, "method": "item/commandExecution/requestApproval",
               "params": {"threadId": tid, "turnId": turn["id"], "itemId": "cmd1",
@@ -156,13 +160,17 @@ def handle(msg):
         if p["threadId"] not in threads:        # this Codex never had it (its store was wiped)
             return send({"id": rid, "error": {"code": -32600, "message": "no rollout found for thread"}})
         threads[p["threadId"]]["loaded"] = True
-        threads[p["threadId"]]["ember"] = {k: p.get(k) for k in ("developerInstructions", "config")}
+        threads[p["threadId"]]["ember"] = {k: p.get(k) for k in ("developerInstructions", "config", "sandbox")}
         save()
         res = {"thread": thread_obj(threads[p["threadId"]])}
     elif m == "turn/start":
         t = threads.get(p["threadId"])
         if not t or not t.get("loaded"):
             return send({"id": rid, "error": {"code": -32600, "message": "thread not loaded"}})
+        if p.get("sandboxPolicy"):                # a turn in the other mode: the policy of this turn and the next
+            if "--no-sandbox-policy" in sys.argv:
+                return send({"id": rid, "error": {"code": -32602, "message": "unknown field sandboxPolicy"}})
+            t.setdefault("ember", {})["sandbox"] = p["sandboxPolicy"].get("type")
         text = p["input"][0]["text"]
         t["preview"] = t["preview"] or text
         turn = {"id": str(uuid.uuid4()), "items": [], "status": "inProgress"}

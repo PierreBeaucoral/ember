@@ -159,7 +159,8 @@ def test_a_resumed_thread_gets_embers_instructions_again(codex, tmp_path):
     tid = codex.start_thread(str(tmp_path), "hi")["thread"]["id"]
     codex.instructions = lambda: ("again", {"b": 2})
     codex.resume(tid)
-    assert codex.read(tid, turns=False)["thread"]["ember"] == {"developerInstructions": "again", "config": {"b": 2}}
+    assert codex.read(tid, turns=False)["thread"]["ember"] == {"developerInstructions": "again", "config": {"b": 2},
+                                                             "sandbox": None}      # kept: no other mode asked
 
 
 def test_models_lists_what_the_account_offers_without_hidden_ones(codex):

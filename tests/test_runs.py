@@ -188,6 +188,42 @@ def test_send_now_joins_the_turn_codex_and_claude_are_working_on(agents, monkeyp
     srv.CLAUDE_RUNS.close()
 
 
+def test_an_approval_is_answered_from_its_id_as_text_and_a_stopped_run_asks_no_more(agents, http_server):
+    """2026-11-30: Allow on a real Codex approval said "that request is no longer waiting" every time (Codex
+    numbers its requests, a data attribute is text); and a run stopped mid-ask kept its card."""
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    srv.start_run(t["id"], "codex", "please run the tests", model="gpt-x")
+    r = started(t["id"], "codex")
+    asks = []
+    for _ in range(100):
+        asks = srv.run_asks(t["id"])
+        if asks:
+            break
+        time.sleep(0.1)
+    assert asks and isinstance(asks[0]["id"], int) and asks[0]["run"] == r["id"]
+    assert srv.pending_id(srv.CODEX, str(asks[0]["id"])) == asks[0]["id"] and srv.pending_id(srv.CODEX, 99) is None
+    assert srv.tasks_view()[0]["attention"] == [{"provider": "codex", "id": r["session"], "why": "approval"}]
+    code, body = fetch(http_server + "/api/codex/approve", "POST", TOK,
+                       json.dumps({"id": str(asks[0]["id"]), "decision": "accept"}).encode())
+    assert code == 200, body
+    (done,) = [x for x in wait_runs(t["id"]) if x["id"] == r["id"]]
+    assert done["status"] == "done" and done["result"].endswith("please run the tests")   # allowed: it ran
+    # stopped mid-ask: the card and the attention go with the run
+    srv.start_run(t["id"], "codex", "please run the tests again", model="gpt-x")
+    r2 = started(t["id"], "codex")
+    for _ in range(100):
+        if srv.run_asks(t["id"]):
+            break
+        time.sleep(0.1)
+    assert srv.run_asks(t["id"]) and srv.tasks_view()[0]["attention"]
+    srv.stop_run(r2["id"])
+    wait_runs(t["id"])
+    assert srv.run_asks(t["id"]) == [] and srv.tasks_view()[0]["attention"] == []
+    code, _ = fetch(http_server + "/api/codex/approve", "POST", TOK,
+                    json.dumps({"id": str(asks[0]["id"]), "decision": "accept"}).encode())
+    assert code == 409                                               # answered once only, or gone with its run
+
+
 def test_send_now_to_opencode_waits_for_its_turn(agents):
     t = srv.task_put({"cwd": str(agents), "brief": "x"})
     srv.send_turns(t["id"], "hello", [{"agent": "opencode"}])
@@ -281,6 +317,11 @@ def test_graph_query_asks_the_folders_graph_and_an_edit_run_refreshes_it(agents,
     monkeypatch.setattr(srv, "graphify_bin", lambda: binary)
     assert srv.graphify_refresh(str(repo)) is False                       # not git-ignored: it would show as edits
     (repo / ".gitignore").write_text("graphify-out/\n")
+    (repo / "graphify-out" / "graph.json").write_text(json.dumps({"nodes": [{"label": "runInstallRounds()"}, {"label": "server.py"}]}))
+    labels = repo / "graphify-out" / ".graphify_labels.json"
+    labels.write_text(json.dumps({"0": "Panes And API Client", "1": "server.py"}))
+    assert srv.graphify_refresh(str(repo)) is False                       # a model named it: update would undo that
+    labels.write_text(json.dumps({"0": "runInstallRounds", "1": "server.py"}))   # graphify's own hub names
     t = srv.task_put({"cwd": str(repo), "brief": "x"})
     srv.start_run(t["id"], "codex", "change app.py", model="gpt-x", mode="edit")
     wait_runs(t["id"], 1)
@@ -389,13 +430,28 @@ def test_every_run_gets_the_tasks_conversation_so_one_thread_is_shared(agents):
     assert oc["continues"] == a["id"] and said.startswith("You (the person): second question\n\nOpenCode: echo:")
 
 
-def test_a_council_member_does_not_see_the_other_members_answers(agents):
-    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+def test_a_council_member_sees_what_came_before_the_council_and_the_map_never_another_members_answer(agents):
+    """2026-12-01: members used to get the question only. Now each gets the exchange before the council
+    and the map of its folder, and never another member's answer (a fast one replies before a slow one
+    starts)."""
+    repo = agents / "repo"
+    repo.mkdir()
+    git_repo(repo)
+    t = srv.task_put({"cwd": str(repo), "brief": "x"})
+    srv.thread_add(t["id"], {"kind": "message", "from": "you", "text": "the first exchange", "to": []})
+    srv.send_turns(t["id"], "the first exchange", [{"agent": "codex", "model": "gpt-x"}])
+    wait_runs(t["id"], 1)
     srv.start_council(t["id"], "which is faster?", [{"agent": "codex", "model": "gpt-x"}, {"agent": "opencode"}],
                       chair={"agent": "codex", "model": "gpt-x"})
-    runs = wait_runs(t["id"], 3)
-    for m in (r for r in runs if r["role"] == "member"):
-        assert "echo:" not in m["context"]
+    runs = wait_runs(t["id"], 4)
+    members = [r for r in runs if r["role"] == "member"]
+    assert len(members) == 2
+    for m in members:
+        assert "You (the person): the first exchange" in m["context"] and "Codex (gpt-x): echo:" in m["context"]
+        assert "This folder is clean" in m["context"] and "- app.py [entry]" in m["context"]
+        assert "which is faster?" not in m["context"].split("council the person asked for")[0]   # no member's answer
+    chair = next(r for r in runs if r["role"] == "chair")
+    assert "[A1]" in chair["sent"] and "[A2]" in chair["sent"]                 # the chair still compares the answers
 
 
 def test_the_review_loop_skips_the_review_when_the_writer_changed_nothing(agents):

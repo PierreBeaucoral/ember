@@ -23,6 +23,11 @@ def task_with_runs(page, folder, checks=False):
         page.wait_for_selector("#tkconv [data-thask][data-d=accept]", timeout=20000)
         page.locator("#tkconv [data-thask][data-d=accept]").first.click()
         settled(page, 3)
+        # Allow reached Codex's request (its id is a number, the button's attribute is text): the command
+        # ran and the turn answered, not "declined" after the fake's 30 s of waiting (2026-11-30)
+        th = page.evaluate("api('/api/thread?task=' + TK.cur.id)")
+        assert (th["entries"][-1].get("text") or "").endswith("run the tests"), th["entries"][-1].get("text")
+        assert page.locator("#toasts .toast[data-kind=err]").count() == 0
 
 
 def show(page):

@@ -3321,8 +3321,9 @@ def test_codex_endpoints_start_link_and_approve(tasks_home, http_server):
             if ask:
                 break
         assert ask and srv.tasks_view()[0]["attention"] == [{"provider": "codex", "id": tid, "why": "approval"}]
-        code, _ = fetch(http_server + "/api/codex/approve", "POST", tok,
-                        json.dumps({"id": ask["params"]["id"], "decision": "accept"}).encode())
+        assert isinstance(ask["params"]["id"], int)                     # as the real Codex numbers its requests
+        code, _ = fetch(http_server + "/api/codex/approve", "POST", tok,      # as the page sends it: text
+                        json.dumps({"id": str(ask["params"]["id"]), "decision": "accept"}).encode())
         assert code == 200 and srv.tasks_view()[0]["attention"] == []
         code, _ = fetch(http_server + "/api/codex/approve", "POST", tok,
                         json.dumps({"id": ask["params"]["id"], "decision": "accept"}).encode())

@@ -3188,13 +3188,19 @@ THREAD_CONTEXT_MAX = 8000                   # characters of the task's conversat
 THREAD_LINE_SHORT = 200                     # over the cap, older lines are cut to this, oldest first
 
 
-def thread_context(task_id, prompt, after=None):
+def thread_context(task_id, prompt, after=None, before=None):
     """The task's conversation so far, as text for the next run, so every agent works in one
     conversation: your messages, every agent's answers, verdicts, hand-overs and checks.
     `after` (a run id): only what came after that run's reply (its session already has the rest).
+    `before` (a council id): only what preceded that council's start, so a member never reads
+    another member's answer (a fast one replies before a slow one starts).
     The message being sent now is left out (it is the
     prompt). Newest kept when over the cap."""
     entries = thread_read(task_id)
+    if before:                              # a council member: nothing since the council began
+        i = next((n for n, e in enumerate(entries) if e.get("kind") == "council" and e.get("council") == before), None)
+        if i is not None:
+            entries = entries[:i]
     if after:   # from that run's start, minus its own reply: the reply can land after the next message
         i = next((n for n, e in enumerate(entries) if e.get("kind") == "run" and e.get("run") == after), None)
         rest = entries[i + 1:] if i is not None else entries
@@ -3255,9 +3261,10 @@ def same_model(agent, want, prev_model, prev_ran, default_ran):
 
 def session_to_continue(task_id, agent, model, mode, cwd, by, role):
     """The newest earlier run whose agent session this one continues, from the task's saved thread (so
-    an Ember restart keeps it): same agent and model, mode, folder, role, and started by the person or
-    not alike. {"id", "session", "restored"} or None. A Claude session whose transcript is gone
-    starts fresh."""
+    an Ember restart keeps it): same agent and model, folder, role, and started by the person or not
+    alike. {"id", "session", "restored", "mode"} or None. The mode may differ (a read-only follow-up
+    to an editing run or the reverse: one conversation, and Codex gets the turn's sandbox). A Claude
+    session whose transcript is gone starts fresh."""
     entries = thread_read(task_id)
     sessions = {e.get("run"): e.get("session") for e in entries if e.get("kind") == "session"}
     ran = {e.get("run"): e.get("ran_model") for e in entries if e.get("kind") == "reply"}
@@ -3265,7 +3272,7 @@ def session_to_continue(task_id, agent, model, mode, cwd, by, role):
                         and e.get("agent") == agent and not e.get("model") and ran.get(e.get("run"))), None)
     for e in reversed(entries):
         rid = e.get("run")
-        if (e.get("kind") != "run" or e.get("agent") != agent or e.get("mode") != mode or e.get("council")
+        if (e.get("kind") != "run" or e.get("agent") != agent or e.get("council")
                 or e.get("cwd") != cwd or (e.get("by") == "you") != (by == "you") or e.get("role") != role
                 or not sessions.get(rid) or not same_model(agent, model, e.get("model") or "", ran.get(rid), default_ran)):
             continue
@@ -3276,7 +3283,7 @@ def session_to_continue(task_id, agent, model, mode, cwd, by, role):
             pdir = project_dir_for_cwd(CLAUDE_ROOT, cwd)
             if not pdir or not (pdir / f"{sessions[rid]}.jsonl").is_file():
                 return None                 # its transcript is gone: a fresh session, with the whole chat
-        return {"id": rid, "session": sessions[rid], "restored": live is None}
+        return {"id": rid, "session": sessions[rid], "restored": live is None, "mode": e.get("mode")}
     return None
 
 
@@ -3288,7 +3295,8 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
     the chat depends on its role: the person's own runs (the lead, or whoever was
     addressed) get the chat so far; a run another agent asked for (an implementer)
     gets that agent's brief only; a reviewer gets the brief and the diff; a council
-    member gets the question only. `turn`: the queued turn this run is (send_turns)."""
+    member gets the question, what was said before the council and the map of its folder (never
+    another member's answer). `turn`: the queued turn this run is (send_turns)."""
     t = task_get(task_id)
     if agent not in RUN_AGENTS:
         raise ValueError("unknown agent")
@@ -3311,7 +3319,8 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
     r = {"id": rid, "task": task_id, "agent": agent, "model": model, "where": run_where(agent, model, cwd),
          "mode": mode, "by": by, "council": council, "role": role, "status": "running", "started": time.time(),
          "ended": None, "result": None, "error": None, "live": "", "steps": [], "session": prev and prev["session"],
-         "usage": None, "continues": prev and prev["id"], "cwd": cwd, "prompt": prompt, "context": context,
+         "usage": None, "continues": prev and prev["id"], "continues_mode": prev and prev.get("mode"),
+         "cwd": cwd, "prompt": prompt, "context": context,
          "base_context": context, "restored": bool(prev and prev.get("restored"))}
     if loop:                                # set before the run starts: a fast agent can end before start_run returns
         r["loop"] = loop
@@ -3324,6 +3333,9 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
         if prev is None:                    # a fresh session knows nothing of the folder: Ember's map of it
             convo = "\n\n".join(x for x in (convo, project_map(cwd, task_id)) if x)
         r["context"] = context = "\n\n".join(x for x in (context, convo) if x)
+    elif council and role == "member":      # the exchange before the council (members' answers come after
+        convo = thread_context(task_id, prompt, before=council)   # it and are left out), and the map of its folder
+        r["context"] = context = "\n\n".join(x for x in (context, convo, project_map(cwd, task_id)) if x)
     note = run_prompt_note(r)
     r["sent"] = "\n\n".join(x for x in (context, note, prompt) if x)
     if by != "you" and mode == "edit" and not approved:
@@ -3441,7 +3453,15 @@ def run_launch(r):
                 cfg.setdefault("mcp_servers", {})["ember"] = mcp_config_for(r["task"], r["cwd"], "codex")[1]
             r["seq0"] = c.seq
             if r["session"]:
-                r["turn"] = c.send(r["session"], r["sent"])["id"]
+                # the same conversation in the other mode: this turn (and the next) get the new sandbox
+                other = ({"read": "read-only", "edit": "workspace-write"}[r["mode"]]
+                         if r.get("continues_mode") and r["continues_mode"] != r["mode"] else None)
+                try:
+                    r["turn"] = c.send(r["session"], r["sent"], sandbox=other)["id"]
+                except codex_client.RpcError as e:
+                    if not other:
+                        raise
+                    return run_fresh(r, f"Codex would not let the session change mode: {e}")
             else:
                 runtime, mid = split_local_model(r["model"])
                 out = c.start_thread(r["cwd"], r["sent"], model=mid, provider=runtime, developer=dev, config=cfg,
@@ -3704,6 +3724,7 @@ def run_end(r, status, result=None, error=None):
         LOG.error("reply of run %s not written\n%s", r["id"], traceback.format_exc())
     finally:
         r.pop("ending", None)
+    run_drop_asks(r)
     for hook in (council_changeset, council_progress, loop_progress, versions_after_run, graphify_after_run,
                  turns_after_run):
         try:
@@ -3777,6 +3798,28 @@ def approve_run(rid):
     r["status"], r["launching"] = "running", True
     thread_add(r["task"], {"kind": "approved", "run": rid})
     run_launch(r)
+
+
+def pending_id(c, rid):
+    """The key under which `c` keeps the request the page answered, None when none waits. Compared as
+    text: a data attribute is a string and Codex's request ids are numbers, so "0" is 0 (2026-11-30:
+    every Allow on a real Codex approval said "no longer waiting")."""
+    return next((k for k in c.pending if str(k) == str(rid)), None)
+
+
+def run_drop_asks(r):
+    """A run that ended asks nothing: its agent's pending approvals of the run's session go, and the page
+    hears it. Codex keeps a request it no longer waits for after an interrupt; without this the card
+    stayed under the stopped run, and the status bar kept counting it."""
+    sess = r.get("session")
+    if not sess:
+        return
+    for c, field in ((CODEX, "threadId"), (OPENCODE, "sessionID")):
+        if c is None:
+            continue
+        for rid, a in list(c.pending.items()):
+            if a.get(field) == sess and c.pending.pop(rid, None) is not None:
+                c._event("ember/approval/resolved", {"requestId": rid, "reason": "run ended", field: sess})
 
 
 def run_asks(task_id):
@@ -6903,7 +6946,7 @@ def graphify_refresh(cwd):
     lock serializes the rest (a `graphify update` of the person's own). The semantic rebuilds stay
     on the Project graph screen's button."""
     cwd = str(cwd or "")
-    if not cwd or not graphify_index(cwd) or not graphify_bin() or not graphify_ignored(cwd):
+    if not cwd or not graphify_index(cwd) or not graphify_bin() or not graphify_ignored(cwd) or graphify_named(cwd):
         return False
     with GRAPHIFY_REFRESH_LOCK:
         if cwd in GRAPHIFY_REFRESHING:
@@ -6911,6 +6954,24 @@ def graphify_refresh(cwd):
         GRAPHIFY_REFRESHING.add(cwd)
     threading.Thread(target=graphify_refresh_now, args=(cwd,), daemon=True).start()
     return True
+
+
+def graphify_named(cwd):
+    """Whether a model named the graph's communities ("Panes And API Client"). graphify's own name for one
+    is its hub node's label without "()" ("runInstallRounds", "Findings in detail"), or "Community N".
+    `graphify update` replaces a model's names with hub names (all 37 of Ember's own, 2026-11-30), so
+    Ember leaves such a graph to Rebuild with /graphify."""
+    out = Path(cwd) / "graphify-out"
+    try:
+        labels = json.loads((out / ".graphify_labels.json").read_text(encoding="utf-8"))
+        nodes = json.loads((out / "graph.json").read_text(encoding="utf-8")).get("nodes") or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not isinstance(labels, dict):
+        return False
+    hubs = {str(n.get("label") or "") for n in nodes if isinstance(n, dict)}
+    hubs |= {h[:-2] for h in hubs if h.endswith("()")}
+    return any(str(v) not in hubs and not re.fullmatch(r"Community \d+", str(v)) for v in labels.values())
 
 
 def graphify_ignored(cwd):
@@ -9008,9 +9069,10 @@ class Handler(BaseHTTPRequestHandler):
             elif body is not None and p == "/api/codex/interrupt":
                 out = c.interrupt(str(body.get("thread")), str(body.get("turn")))
             elif body is not None and p == "/api/codex/approve":
-                if body.get("id") not in c.pending:
+                key = pending_id(c, body.get("id"))
+                if key is None:
                     raise ValueError("that request is no longer waiting")
-                c.answer(body["id"], body.get("decision"))
+                c.answer(key, body.get("decision"))
                 out = {"ok": True}
             else:
                 self._err(404, "unknown codex call")
@@ -9078,9 +9140,10 @@ class Handler(BaseHTTPRequestHandler):
             elif body is not None and p == "/api/opencode/abort":
                 out = {"ok": c.abort(str(body.get("session")), str(safe_home_path(body.get("cwd"))))}
             elif body is not None and p == "/api/opencode/approve":
-                if body.get("id") not in c.pending:
+                key = pending_id(c, body.get("id"))
+                if key is None:
                     raise ValueError("that request is no longer waiting")
-                c.answer(body["id"], body.get("decision"))
+                c.answer(key, body.get("decision"))
                 out = {"ok": True}
             else:
                 self._err(404, "unknown opencode call")

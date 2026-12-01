@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Allow and Decline on a Codex approval reach Codex again.** Codex numbers its requests (0, 1…); the
+  page sent the number back as text, so Ember answered "that request is no longer waiting" and the
+  command waited until Codex gave up. The two now compare as text, for OpenCode's approvals too. An
+  approval of a run that ended (stopped, or Codex moved on) leaves the chat and the status bar.
+
+- **A council member knows what was said before the council.** Members got the question only, so one
+  could answer a different question than the conversation was about. Each now gets the conversation
+  before the council and the map of the folder, never another member's answer: they still answer
+  independently, and the chair compares.
+
 - **Send now, as Ctrl+X Ctrl+S in Claude Code.** While Claude Code or Codex answers you, **Ctrl+Enter** (on
   macOS also ⌃X ⌃S) sends your message into the turn they are working on instead of after it; Enter still
   waits for the turn. The box says so while it applies. Claude Code takes it in at its next step, or answers
@@ -18,10 +28,10 @@
 - **graphify stays current and every agent can ask it.** After a run that could edit code, Ember runs
   `graphify update` on the folder (code only, no AI model, about 5 s on Ember itself), only where Git
   ignores `graphify-out/`, so it never shows up as the agent's edits. The agents you start in a task get
-  a `graph_query` tool (a bounded `graphify query`), and the folder map mentions it. Note: graphify's
-  update renames the communities that changed after their main node (117 of 192 on Ember's own graph),
-  replacing names a model gave them; `graphify label` names them again. It keeps one backup a day in a
-  dated folder of `graphify-out/`.
+  a `graph_query` tool (a bounded `graphify query`), and the folder map mentions it. A graph whose
+  communities a model named ("Panes And API Client") is left alone: graphify's update would rename them
+  after their main node (all 37 on Ember's own graph); its age shows, and **Rebuild with /graphify**
+  refreshes it whole.
 
 - **Full screen for PDF review.** **Full screen** in the review bar of a PDF fills the screen with the
   review as it is: page, zoom, comments and pins stay. In a browser tab it uses the browser's full
@@ -33,7 +43,9 @@
   when the run starts; `opus` continues a run that reported `claude-opus-…`, and the default continues
   the model the default reported (Claude only: Codex and OpenCode names stay exact). A Claude session
   whose transcript is gone, or a Codex thread its server lost, starts once more, fresh, with the whole
-  conversation, and the chat says so. Read-only and editing runs still keep separate sessions.
+  conversation, and the chat says so. A read-only follow-up to an editing run (or the reverse) continues
+  the same session too: Claude Code and OpenCode get that turn's tools, Codex that turn's sandbox (its
+  `turn/start` sandbox policy; a Codex that refuses it starts fresh, with the conversation).
 
 - **Codex replies arrive faster after an approval.** Ember read Codex's output one byte per system call;
   after you answered an approval, the burst that ends the turn could arrive late (on Windows, seconds:

@@ -266,11 +266,13 @@ class AppServer:
         turn = self.send(t["id"], text)
         return {"thread": t, "turn": turn}
 
-    def resume(self, thread_id):
-        # a thread loaded again (Codex or Ember restarted) keeps Ember's instructions
+    def resume(self, thread_id, sandbox=None):
+        # a thread loaded again (Codex or Ember restarted) keeps Ember's instructions; sandbox: the mode
+        # the next turn needs when it differs from the thread's ("read-only" | "workspace-write")
         developer, config = self.instructions() if self.instructions else (None, None)
         return self.request("thread/resume", {"threadId": thread_id, "excludeTurns": True,
-                                              "developerInstructions": developer, "config": config})
+                                              "developerInstructions": developer, "config": config,
+                                              "sandbox": sandbox})
 
     def models(self):
         """The hosted models this account can use: [{id, label, default}]."""
@@ -282,17 +284,21 @@ class AppServer:
         """The person's effective config (config.toml and profiles), as Codex reads it."""
         return (self.request("config/read", {"cwd": cwd}, timeout=10) or {}).get("config") or {}
 
-    def send(self, thread_id, text):
+    def send(self, thread_id, text, sandbox=None):
+        """One turn in a thread. sandbox: the mode this turn needs ("read-only" | "workspace-write") when
+        it differs from the thread's (a read-only follow-up to an editing run, or the reverse): Codex then
+        overrides the policy for this turn and the following ones (TurnStartParams.sandboxPolicy)."""
+        params = {"threadId": thread_id, "input": [{"type": "text", "text": text}]}
+        if sandbox:
+            params["sandboxPolicy"] = {"type": {"read-only": "readOnly", "workspace-write": "workspaceWrite"}[sandbox]}
         try:
-            return self.request("turn/start", {"threadId": thread_id,
-                                               "input": [{"type": "text", "text": text}]})["turn"]
+            return self.request("turn/start", params)["turn"]
         except RpcError as e:
             if isinstance(e, Unavailable):
                 raise
             # not loaded in this app-server (Ember or Codex restarted): resume, then retry once
-            self.resume(thread_id)
-            return self.request("turn/start", {"threadId": thread_id,
-                                               "input": [{"type": "text", "text": text}]})["turn"]
+            self.resume(thread_id, sandbox)
+            return self.request("turn/start", params)["turn"]
 
     def steer(self, thread_id, turn_id, text):
         """Add a message to the turn Codex is working on ("send now"). RpcError when that turn is over."""

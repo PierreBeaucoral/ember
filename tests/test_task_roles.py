@@ -50,7 +50,10 @@ def test_context_depends_on_the_role(agents):
                             chair={"agent": "codex", "model": "c1"})
     runs = wait_runs(t["id"], 7)
     members = [r for r in runs if r.get("council") == out["council"] and r["role"] == "member"]
-    assert members and all("secret plan" not in r["context"] and "echo:" not in r["context"] for r in members)
+    # 2026-12-01: a member gets the chat before the council (it answered the wrong question without it),
+    # never another member's answer: independent answers, the chair compares them
+    assert members and all("secret plan" in r["context"] for r in members)
+    assert all(o["result"][:60] not in r["context"] for r in members for o in members if o is not r)
 
 
 def test_two_agents_answer_in_turn_and_the_second_reads_the_first(agents, http_server):

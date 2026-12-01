@@ -11384,8 +11384,9 @@ $("#tkconv").addEventListener("click", async ev => {
       if(b.dataset.wt === "apply") toast("Applied to the folder: " + tkName(r.agent || "") + "'s change.");
     }
     else if(b.dataset.out) cvOutput(b.dataset.out);
-    else if(b.dataset.thask){
-      await api(`/api/${b.dataset.agent}/approve`, {id: b.dataset.thask, decision: b.dataset.d});
+    else if(b.dataset.thask){                // a data attribute is text: Codex's request ids are numbers
+      await api(`/api/${b.dataset.agent}/approve`, {id: /^\d+$/.test(b.dataset.thask) ? +b.dataset.thask : b.dataset.thask,
+                                                    decision: b.dataset.d});
     } else if(b.dataset.runstop) await api("/api/run/stop", {run: b.dataset.runstop});
     else if(b.dataset.runallow) await api("/api/run/approve", {run: b.dataset.runallow});
     else if(b.dataset.cite){
