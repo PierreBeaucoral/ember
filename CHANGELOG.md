@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (2026-12-01): agents that work together, on the editor's desk
+
+Released as v2.0.0. Below: what came after the desk was built (27 Nov), then the desk itself.
 
 - **Allow and Decline on a Codex approval reach Codex again.** Codex numbers its requests (0, 1…); the
   page sent the number back as text, so Ember answered "that request is no longer waiting" and the
@@ -145,7 +147,7 @@
   - `restart()` keeps the fake `lms` and `opencode`.
   - The local-models fixture no longer leaks into the OpenCode tests.
 
-## 2.0.0 (2026-11-27): the editor's desk
+### The editor's desk (built 2026-11-27)
 
 - **The editor's desk redesign** (plan: quality_reports/plans/2026-11-27_editors-desk-implementation.md; mockup:
   quality_reports/plans/2026-11-27_ember-reimagined/). Agents write, you referee.
