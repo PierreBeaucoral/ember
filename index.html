@@ -3521,6 +3521,45 @@
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
+// Patch el's children to match `html` in place, so selection, open <details>, focus, hover and a button
+// being clicked survive a re-render. Children pair up in order; where the two lists disagree, an element
+// whose kind comes again further on is kept and the other side's node is inserted or dropped (a card's
+// first paragraph, first tool row or an approval request arrives above its Stop button: everything below
+// it stays the same nodes). Equal subtrees are left alone; the focused element keeps its own children.
+function morph(el, html){
+  const t = document.createElement("template"); t.innerHTML = html;
+  const kind = n => n.nodeType !== 3 ? n.nodeName : /\S/.test(n.nodeValue) ? "#text" : "#ws";
+  const ae = document.activeElement;
+  const sync = (a, b) => {
+    const old = [...a.childNodes], nu = [...b.childNodes];
+    const next = (list, from, k) => { for(let j = from; j < list.length; j++) if(list[j].nodeName === k) return j; return 1 / 0; };
+    let i = 0;
+    for(let j = 0; j < nu.length; j++){
+      const n = nu[j];
+      let o = old[i], placed = false;
+      while(o && kind(o) !== kind(n)){            // text never "comes again": only an element can be recognised further on
+        const keep = next(nu, j + 1, kind(o)) - j, gone = next(old, i + 1, kind(n)) - i;
+        if(keep <= gone && keep < 1 / 0){ a.insertBefore(n, o); placed = true; break; }   // n is new: o pairs with a later n
+        if(gone < 1 / 0){ a.removeChild(o); o = old[++i]; }                              // o is gone: n takes the next old node
+        else { a.replaceChild(n, o); i++; placed = true; break; }                         // neither kind comes again: a swap
+      }
+      if(placed) continue;
+      if(!o){ a.appendChild(n); continue; }
+      if(!o.isEqualNode(n)){
+        if(o.nodeType !== 1) o.nodeValue = n.nodeValue;
+        else {
+          for(const {name, value} of n.attributes) if(o.getAttribute(name) !== value) o.setAttribute(name, value);
+          for(const {name} of [...o.attributes]) if(!n.hasAttribute(name) && !(name === "open" && o.tagName === "DETAILS")) o.removeAttribute(name);
+          if(o.type === "checkbox") o.checked = n.checked;
+          if(o !== ae) sync(o, n);
+        }
+      }
+      i++;
+    }
+    for(; i < old.length; i++) a.removeChild(old[i]);
+  };
+  sync(el, t.content);
+}
 const YOU_INITIAL = "E";      // your avatar's letter in conversations and reviews
 // scrollIntoView's smooth motion, unless the person asked for less (the CSS guard can't reach JS)
 const smoothOrNot = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
@@ -11353,7 +11392,7 @@ function renderThread(){
   const view = sc.getBoundingClientRect().top, kids = [...box.children];
   const i = kids.findIndex(c => c.getBoundingClientRect().bottom > view), y = i >= 0 ? kids[i].getBoundingClientRect().top : 0;
   keepInnerScroll(box, () => {
-    box.innerHTML = box._h = h;
+    morph(box, h); box._h = h;
     for(const d of box.querySelectorAll("details")) if(open.has(key(d))) d.open = true;
   });
   if(atEnd) sc.scrollTop = sc.scrollHeight;

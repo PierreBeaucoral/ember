@@ -277,14 +277,14 @@ def test_a_scrolled_prompt_keeps_its_place_when_the_view_is_rebuilt(page, ember)
     page.evaluate("q => api('/api/council', {task: TK.cur.id, question: q, mode: 'read',"
                   " members: [{agent: 'claude', model: ''}, {agent: 'codex', model: ''}], chair: {agent: 'codex', model: ''}})", q)
     settled(page, 4)
-    # the conversation: a member's Details open, its prompt scrolled, then a rebuild (each poll does one)
+    # the conversation: a member's Details open, its prompt scrolled, then a re-render (each poll does one)
     page.locator("#tkconv .council .cvused summary").first.click()
     prompt = "[...document.querySelectorAll('#tkconv .council h5')].find(h => h.textContent === 'Prompt sent').nextElementSibling"
     assert page.evaluate(f"(() => {{ const p = {prompt}; p.scrollTop = 120; return p.scrollTop; }})()") == 120
     edit = ("THR.th = {...THR.th, entries: THR.th.entries.map("    # new content, as a member's answer streaming in
             "e => e.kind === 'run' && e.council ? {...e, sent: e.sent + ' (edited)'} : e)}")
-    page.evaluate(f"window.__pre = {prompt}; {edit}; renderThread()")
-    assert page.evaluate(f"{prompt} !== window.__pre && {prompt}.scrollTop") == 120   # rebuilt, and in place
+    page.evaluate(f"{edit}; renderThread()")
+    assert page.evaluate(f"{prompt}.textContent.endsWith('(edited)') && {prompt}.scrollTop") == 120   # the new prompt is in, and in place
     # Agent activity: the same, in the council's exact prompt
     show(page)
     page.locator("#acLanes .ac-bar.ag-council").click()
