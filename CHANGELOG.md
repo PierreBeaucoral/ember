@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1 (2026-12-01)
+
+- Stabilized browser checks for PDF full-screen exit and Codex session recovery
+  after a restart. The tests now wait for the full-screen transition and the
+  Codex run to finish before checking their final state.
+
 ## 2.0.0 (2026-12-01): agents that work together, on the editor's desk
 
 Released as v2.0.0. Below: what came after the desk was built (27 Nov), then the desk itself.

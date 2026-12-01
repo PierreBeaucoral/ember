@@ -425,16 +425,19 @@ def test_a_native_fullscreen_is_followed_out_when_the_browser_leaves_it(page, em
     pdf.write_bytes(four_page_pdf())
     _open(page, pdf)
     page.wait_for_function("() => $('#rvpage').textContent === 'p. 1 / 4'", timeout=10000)
-    page.locator("#orFull").click()
-    page.wait_for_function("() => !!OR.full")
-    if page.evaluate("OR.full") == "native":
-        assert page.evaluate("document.fullscreenElement && document.fullscreenElement.id") == "reviewview"
+    full_button = page.locator("#orFull")
+    full_button.click()
+    # The button updates after the native request settles. OR.full starts in window mode.
+    page.wait_for_function("() => $('#orFull').getAttribute('aria-pressed') === 'true'")
+    mode, fullscreen_id = page.evaluate("[OR.full, document.fullscreenElement?.id ?? null]")
+    if mode == "native":
+        assert fullscreen_id == "reviewview"
         page.evaluate("document.exitFullscreen()")
         page.wait_for_function("() => OR.full === null && !document.fullscreenElement")
     else:
-        assert page.evaluate("OR.full") == "window" and not page.evaluate("document.fullscreenElement")
+        assert mode == "window" and fullscreen_id is None
         page.keyboard.press("Escape")
         page.wait_for_function("() => OR.full === null")
     assert not page.evaluate("document.body.classList.contains('or-full')")
-    assert page.locator("#orFull").get_attribute("aria-pressed") == "false"
+    assert full_button.get_attribute("aria-pressed") == "false"
 

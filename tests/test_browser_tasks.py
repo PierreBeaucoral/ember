@@ -335,8 +335,12 @@ def test_send_now_joins_codexs_turn_and_its_session_survives_a_restart(page, emb
         page.locator("#tktext").press("Control+Enter")
     page.wait_for_function("() => /steer-me please \\+ and BANANA/.test($('#tkconv').textContent)", timeout=15000)
     assert "sent now, into its turn" in page.locator("#tkconv").inner_text()
-    th = page.evaluate(f"api('/api/thread?task={tid}')")
-    first = [r for r in th["runs"] if r["agent"] == "codex"]
+    # The streamed answer can appear before the run is marked done.
+    first = page.wait_for_function("""async tid => {
+        const {runs} = await api('/api/thread?task=' + tid);
+        const codexRuns = runs.filter(r => r.agent === 'codex');
+        return codexRuns.some(r => r.status === 'done') && codexRuns;
+    }""", arg=tid, polling=100, timeout=15000).json_value()
     assert len(first) == 1 and first[0]["status"] == "done"            # one turn, not a queued second one
 
     restart(ember)
