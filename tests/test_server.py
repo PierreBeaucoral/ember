@@ -1881,7 +1881,7 @@ def test_official_limits_and_events_tail(tmp_path, monkeypatch):
     assert srv.official_limits()["five_hour"]["used_percentage"] == 42
     old = time.time() - srv.STATUS_TTL - 5
     os.utime(f, (old, old))
-    assert srv.official_limits() is None                          # stale is ignored
+    assert srv.official_limits() is None                          # stale, and no reset time to vouch for it
     assert srv.events_since(0)["enabled"] is False
     (tmp_path / "events.jsonl").write_text('{"a":1}\n{"a":2}\n{"a":')   # last line incomplete
     first = srv.events_since(-1)
@@ -1889,6 +1889,51 @@ def test_official_limits_and_events_tail(tmp_path, monkeypatch):
     r = srv.events_since(0)
     assert [e["a"] for e in r["events"]] == [1, 2]
     assert srv.events_since(10**9)["events"] == r["events"]      # rotated: restart at 0
+
+
+def test_official_limits_stay_until_they_reset(tmp_path, monkeypatch):
+    """Only an interactive Claude terminal writes snapshots: during Ember's own runs the last
+    reading is kept, with its age, as long as its window has not reset."""
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path)
+    (tmp_path / "status").mkdir()
+    f = tmp_path / "status" / "s.json"
+    now = time.time()
+    snap = lambda five, seven: f.write_text(json.dumps({"session_id": "s", "rate_limits": {
+        "five_hour": {"used_percentage": 42, "resets_at": five}, "seven_day": {"used_percentage": 24, "resets_at": seven}}}))
+    snap(now + 3 * 3600, now + 4 * 86400)
+    o = srv.official_limits()
+    assert o["stale"] is False and o["age"] < 5 and o["five_hour"]["used_percentage"] == 42
+    os.utime(f, (now - 1800,) * 2)                                   # written 30 min ago
+    o = srv.official_limits()
+    assert o["stale"] is True and abs(o["age"] - 1800) <= 2 and o["five_hour"]["used_percentage"] == 42
+    assert o["seven_day"]["used_percentage"] == 24 and o["reached"] is None
+    snap(now - 60, now + 4 * 86400)
+    os.utime(f, (now - 2 * 86400,) * 2)                              # two days old: the 5-hour window has reset
+    o = srv.official_limits()
+    assert o["five_hour"] is None and o["seven_day"]["used_percentage"] == 24      # the week's still runs
+    snap(now - 60, now - 3600)
+    assert srv.official_limits() is None                            # both reset: the estimate stands
+    snap(now + 3 * 3600, now + 4 * 86400)
+    os.utime(f, (now - 9 * 86400,) * 2)
+    assert srv.official_limits() is None                            # past 8 days a snapshot is not even read
+
+
+def test_official_limits_report_a_limit_one_of_our_runs_hit(tmp_path, monkeypatch):
+    """run_follow keeps every claude/limit event that says rejected (CLAUDE_LIMIT): the Usage pane
+    shows it in red until that window resets, snapshot or not; several → the one that resets last."""
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path)                  # no snapshot at all
+    now = time.time()
+    monkeypatch.setattr(srv, "CLAUDE_LIMIT", {
+        "five_hour": {"status": "rejected", "type": "five_hour", "resets_at": now + 3600},
+        "seven_day": {"status": "rejected", "type": "seven_day", "resets_at": now + 2 * 86400}})
+    o = srv.official_limits()
+    assert o["at"] is None and o["age"] is None and o["stale"] is False
+    assert o["five_hour"] is None and o["seven_day"] is None
+    assert o["reached"] == {"type": "seven_day", "resets_at": now + 2 * 86400}      # the one that resets last
+    del srv.CLAUDE_LIMIT["seven_day"]
+    assert srv.official_limits()["reached"] == {"type": "five_hour", "resets_at": now + 3600}
+    srv.CLAUDE_LIMIT["five_hour"]["resets_at"] = now - 1          # reset since: over
+    assert srv.official_limits() is None
 
 
 LIVE_KEYS = ("entries", "context_series", "context", "totals", "tool_counts", "title", "model")

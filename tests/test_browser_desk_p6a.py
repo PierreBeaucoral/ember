@@ -226,6 +226,30 @@ def test_the_old_usage_pane_still_works_beside_the_ledger(rpage, rich):
     page.locator("#uSrc").click()
     page.wait_for_function("() => /Your chats/.test($('#usrc').textContent)", timeout=10000)
     assert "Context added by tools" in page.locator("#usrc").inner_text()
+    # a stale official reading: the statusline snapshot is 30 min old (only an interactive Claude
+    # terminal writes them), and its 5-hour window has not reset: still the real figure, with its age
+    now = time.time()
+    status = next(rich["home"].rglob("claude-devtools"), None) / "status"
+    status.mkdir(parents=True)
+    f = status / f"{RICH}.json"
+    f.write_text(json.dumps({"session_id": RICH, "transcript_path": str(rich["home"] / ".claude" / "projects" / "p" / "x.jsonl"),
+                             "rate_limits": {"five_hour": {"used_percentage": 41, "resets_at": now + 3600},
+                                             "seven_day": {"used_percentage": 63, "resets_at": now + 4 * 86400}}}))
+    os.utime(f, (now - 1800,) * 2)
+    page.evaluate("refreshUsage()")
+    page.wait_for_function("() => /as of 30 min ago/.test($('#usagebody').textContent)", timeout=10000)
+    body = page.locator("#usagebody").inner_text()
+    assert "41%" in body and "of your 5-hour limit" in body and "resets in 0h" in body and "7-day limit" in body
+    assert "estimated from your transcripts" not in body and "Limit reached" not in body
+    # a limit one of Ember's own Claude runs found full: a red row until it resets
+    page.evaluate("""async () => { const real = api;
+        api = (u, b) => u === '/api/usage' ? Promise.resolve({...lastUsage, official: {...lastUsage.official,
+            reached: {type: 'five_hour', resets_at: Date.now() / 1000 + 5000}}}) : real(u, b);
+        await refreshUsage(); api = real; }""")
+    row = page.locator("#usagebody .urow", has_text="Limit reached (5-hour)")
+    assert row.count() == 1 and "resets in 1h" in row.inner_text()
+    assert "var(--err)" in row.get_attribute("style")
+    assert page.evaluate(NO_OVERFLOW)
 
 
 def zai_setup(home):

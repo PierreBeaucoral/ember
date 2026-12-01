@@ -8,6 +8,7 @@ system/init, a streamed text delta, the assistant text and a result with usage.
 Each assistant line is one API message: message.id (one message over several lines
 keeps its id) and message.usage (USAGE); a rate_limit_event line (allowed) comes
 before the result. The prompt steers it:
+    "limit-hit"  that line says rejected: the 5-hour window is full for an hour yet
     "steer-me"  a Bash tool_use, then waits up to 10 s for the next message and takes it into this turn
                 ("deaf" too: takes it but never echoes nor answers it)
     "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
@@ -166,8 +167,11 @@ def turn(flags, prompt, inbox):
         out({"type": "stream_event", "session_id": sid, "event": {
             "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text[:6]}}})
     api("msg_z", [{"type": "text", "text": text}])
+    # "limit-hit": the 5-hour window is full for an hour yet, else allowed
+    hit = "limit-hit" in prompt
     out({"type": "rate_limit_event", "session_id": sid, "rate_limit_info": {
-        "status": "allowed", "resetsAt": RESETS_AT, "rateLimitType": "five_hour", "isUsingOverage": False}})
+        "status": "rejected" if hit else "allowed", "resetsAt": int(time.time()) + 3600 if hit else RESETS_AT,
+        "rateLimitType": "five_hour", "isUsingOverage": False}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": text, "duration_ms": 1234,
          "num_turns": 1, "session_id": sid, "permission_denials": [], "total_cost_usd": 0.01,
          "usage": {"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": 0}})

@@ -6675,11 +6675,14 @@ function fmtCountdown(secs){
 let lastUsage = null;
 const pctColor = p => p > 90 ? "var(--err)" : p > 65 ? "var(--tool)" : "var(--ok)";
 /* where the 5-hour window stands: the official figure (Live limits add-on)
-   when there is one, else this block against your own 90th-percentile block */
+    when there is one, else this block against your own 90th-percentile block.
+    Only an interactive Claude terminal writes the official figure: one older
+    than STATUS_TTL (server) is kept until it resets, and says how old it is */
 function usageNow(u){
   const o = u && u.official, f = o && o.five_hour, b = u && u.block, nowS = Date.now() / 1000;
   if(f && f.used_percentage != null)
-    return {pct: +f.used_percentage, of: "of your 5-hour limit", reset: f.resets_at ? fmtCountdown(f.resets_at - nowS) : ""};
+    return {pct: +f.used_percentage, of: "of your 5-hour limit",
+            reset: [f.resets_at ? fmtCountdown(f.resets_at - nowS) : "", o.stale ? "as of " + agoText(nowS - o.age) : ""].filter(Boolean).join(" · ")};
   if(b && u.baseline && u.baseline.p90)
     return {pct: b.output / u.baseline.p90 * 100, of: "of a busy 5-hour block", reset: fmtCountdown(b.end - u.generated), est: true};
   return null;
@@ -6812,10 +6815,13 @@ async function refreshUsage(){
     };
     // the raw counts: one details row under the lead; the 7-day limit when known
     const details = b ? `<div class="udetail">This block: <b class="num">${fmtTok(b.output)}</b> output · ${b.requests} requests · ${Math.round(Math.min(100, (u.generated - b.start) / (b.end - b.start) * 100))}% of its 5 hours gone<button class="gl" data-gl="block" aria-label="What is the 5-hour block?">?</button></div>` : "";
-    const officialPart = o ? limitBar("7-day limit", o.seven_day)
+    // a limit one of Ember's own Claude runs found full (claude/limit): red until it resets, with or without a snapshot
+    const reachedPart = o && o.reached
+      ? `<div class="urow" style="color:var(--err)"><span>Limit reached (${esc({five_hour: "5-hour", seven_day: "weekly"}[o.reached.type] || o.reached.type)})</span><span>${fmtCountdown(o.reached.resets_at - nowS)}</span></div>` : "";
+    const officialPart = o && o.at != null ? limitBar("7-day limit", o.seven_day)
       + `<div class="urow xadv" style="color:var(--dim)"><span>session ${esc(String(o.session_id || "").slice(0, 8))}${o.model ? " · " + esc(o.model) : ""}</span>
           <span>${o.context_pct != null ? "context " + Math.round(o.context_pct) + "%" : ""}${o.cost_usd != null ? " · $" + (+o.cost_usd).toFixed(2) : ""}</span></div>
-        ${limitPart}` : "";      // without official figures the lead already is the P90 estimate
+        ${reachedPart}${limitPart}` : reachedPart;      // without official figures the lead already is the P90 estimate
     const codexPart = cx && cx.found && cx.windows ? `<div class="uhead">Codex${cx.plan ? " · " + esc(cx.plan) : ""}</div>`
       + cx.windows.map(w => limitBar(usageWinName(w.mins), {used_percentage: w.used, resets_at: w.resets_at})).join("")
       + (cx.reached ? `<div class="urow" style="color:var(--err)"><span>Limit reached</span></div>` : "")
@@ -6834,7 +6840,7 @@ async function refreshUsage(){
       <button class="copy" id="uHist" style="margin:8px 0 0;font-size:var(--fs-label)" title="output tokens per day, by project and model">History (30–180 days)</button>
       <button class="copy" id="uSrc" style="margin:8px 0 0;font-size:var(--fs-label)" title="output by your chats and each kind of subagent; what MCP servers, skills and tools added to the context">Where the week went</button>
       <div id="usrc" class="usrc">${USRC ? sourcesHtml(USRC) : ""}</div>
-      <div style="margin-top:10px;color:var(--dim);font-size:var(--fs-label)">Computed from local transcripts (output tokens, deduped by request).${o
+      <div style="margin-top:10px;color:var(--dim);font-size:var(--fs-label)">Computed from local transcripts (output tokens, deduped by request).${o && o.at != null
         ? " The official limits above come from Claude Code's statusline, " + fmtDur(Math.max(0, nowS - o.at)) + " ago."
         : addonInstalled("live-limits")
           ? " Official 5-hour and 7-day figures show here while a Claude session is running (Live limits add-on)."

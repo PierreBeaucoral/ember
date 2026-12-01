@@ -598,6 +598,30 @@ def test_a_claude_run_reports_live_usage_and_limits(agents, monkeypatch):
     srv.CLAUDE_RUNS.close()
 
 
+def test_a_claude_run_that_hits_the_limit_tells_the_usage_pane(agents, monkeypatch):
+    """A claude/limit event that says rejected outlives the run (CLAUDE_LIMIT): official_limits'
+    reached, red in the Usage pane with no snapshot of the statusline, until the window resets.
+    A later event that says allowed clears it."""
+    import claude_client
+    home = agents.parent                   # the fake's own home and Claude config: never the person's
+    monkeypatch.setattr(srv, "CLAUDE_ROOT", home / "claude-root")
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")],
+                        env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "claude-root"))))
+    monkeypatch.setattr(srv, "SERVER_PORT", 1)
+    monkeypatch.setattr(srv, "CLAUDE_LIMIT", {})
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "claude", "limit-hit: the window is full", model="haiku")
+    wait_runs(t["id"], 1)
+    assert srv.run_public(srv.RUNS[a["id"]])["limit"]["status"] == "rejected"
+    o = srv.official_limits()                                  # APP_DIR has no statusline snapshot
+    assert o["at"] is None and o["five_hour"] is None and o["seven_day"] is None
+    assert o["reached"]["type"] == "five_hour" and o["reached"]["resets_at"] > time.time()
+    srv.start_run(t["id"], "claude", "and again, allowed", model="haiku")
+    wait_runs(t["id"], 2)
+    assert srv.CLAUDE_LIMIT == {} and srv.official_limits() is None
+    srv.CLAUDE_RUNS.close()
+
+
 def test_a_codex_run_reports_live_usage_and_limits(agents):
     """During a turn Codex sends thread/tokenUsage/updated (one per request; inputTokens includes
     the cached ones) and account/rateLimits/updated (no threadId: every run hears it): the run's ctx

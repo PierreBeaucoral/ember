@@ -1193,24 +1193,30 @@ def session_json(path):
     return body
 
 
-STATUS_TTL = 600          # official limits older than this are not shown
+STATUS_TTL = 600          # s: an official reading older than this is shown with its age (stale)
+STATUS_MAX_AGE = 8 * 86400        # no snapshot older than this is read: both windows have reset
+CLAUDE_LIMIT = {}         # window type -> {"status", "resets_at"}: a limit one of Ember's own Claude runs found full
 
 
 def official_limits():
-    """Newest statusline snapshot (tools/devtools_hooks.py statusline), if
-    fresh: Claude Code's own 5-hour / 7-day usage %, reset times, and the
-    context % and cost of that session. None → the P90 estimate stands."""
-    fresh = []
+    """Newest statusline snapshot (tools/devtools_hooks.py statusline): Claude Code's
+    own 5-hour / 7-day usage %, reset times, and the context % and cost of that
+    session. Only an interactive Claude terminal writes snapshots, so one older
+    than STATUS_TTL still counts (stale, with its age) while its window has not
+    reset: a reading 27 min old beats the P90 estimate. None → the estimate
+    stands, unless a run of ours was refused: then reached says which window."""
+    now = time.time()
+    snaps = []
     try:
         for f in (APP_DIR / "status").glob("*.json"):
             m = f.stat().st_mtime
-            if time.time() - m < STATUS_TTL:
-                fresh.append((m, f))
+            if now - m < STATUS_MAX_AGE:
+                snaps.append((m, f))
     except OSError:
-        return None
+        pass
     best = d = None
     root = str(Path(CLAUDE_ROOT).resolve())
-    for m, f in sorted(fresh, reverse=True):
+    for m, f in sorted(snaps, reverse=True):
         try:
             cand = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1221,15 +1227,32 @@ def official_limits():
             continue
         best, d = (m, f), cand
         break
-    if not best or not isinstance(d, dict):
-        return None
+    d = d if isinstance(d, dict) else {}
+    age = int(now - best[0]) if best else None
+    fresh = age is not None and age <= STATUS_TTL
     rl = d.get("rate_limits") or {}
+
+    def live(w):                  # a window that has not reset; past the TTL only its reset time can vouch for it
+        if not isinstance(w, dict):
+            return None
+        ra = w.get("resets_at")
+        return w if (ra > now if isinstance(ra, (int, float)) else fresh) else None
+
+    # a window one of our runs found full (run_follow keeps the refusals), while it has not
+    # reset; several: the one that resets last
+    hit = max(((l["resets_at"], t) for t, l in list(CLAUDE_LIMIT.items())
+               if isinstance(l.get("resets_at"), (int, float)) and l["resets_at"] > now), default=None)
+    reached = {"type": hit[1], "resets_at": hit[0]} if hit else None
+    five, seven = live(rl.get("five_hour")), live(rl.get("seven_day"))
+    if not (five or seven or reached):
+        return None
     cw = d.get("context_window") or {}
-    return {"at": best[0], "session_id": d.get("session_id"),
-            "five_hour": rl.get("five_hour"), "seven_day": rl.get("seven_day"),
+    return {"at": best[0] if best else None, "session_id": d.get("session_id"),
+            "five_hour": five, "seven_day": seven,
             "context_pct": cw.get("used_percentage"),
             "cost_usd": (d.get("cost") or {}).get("total_cost_usd"),
-            "model": (d.get("model") or {}).get("display_name")}
+            "model": (d.get("model") or {}).get("display_name"),
+            "age": age, "stale": age is not None and age > STATUS_TTL, "reached": reached}
 
 
 EVENTS_FILE = APP_DIR / "events.jsonl"
@@ -3716,7 +3739,12 @@ def run_follow(r):
                         r["ctx"] = {"context": p["context"], "output": old.get("output", 0) + p["output"],
                                     "requests": old.get("requests", 0) + 1, "window": None}    # Claude's window: not known here
                     elif m == "claude/limit":       # the latest word on the account's limits
-                        r["limit"] = {"status": p.get("status"), "type": p.get("type"), "resets_at": p.get("resets_at")}
+                        lim = r["limit"] = {"status": p.get("status"), "type": p.get("type"), "resets_at": p.get("resets_at")}
+                        if lim["type"]:             # the Usage pane reads it between runs: a refusal stays until it resets
+                            if lim["status"] == "rejected":
+                                CLAUDE_LIMIT[lim["type"]] = lim
+                            else:
+                                CLAUDE_LIMIT.pop(lim["type"], None)
                     elif m == "claude/done":
                         r["usage"] = p.get("usage")
                         return run_end(r, "failed" if p.get("is_error") else "done",
