@@ -44,6 +44,7 @@ def version_file():
 
 def main():
     data = [("index.html", "."), ("addons.json", "."), ("vendor", "vendor"),
+            ("ember_mcp.py", "."),                             # run as a script by agents
             ("docs/assets/layout.svg", "docs/assets"),          # Home's tour picture
             ("launchers/linux/claude-devtools.svg", ".")]      # --install's icon
     args = [str(REPO / "native" / "window.py"), "--name", "Ember", "--noconfirm",
@@ -52,7 +53,9 @@ def main():
             # window.py puts these on sys.path at run time; tell the analyser
             "--paths", str(REPO), "--paths", str(REPO / "tools"),
             "--hidden-import", "server", "--hidden-import", "devtools_hooks",
-            "--hidden-import", "winconpty"]
+            "--hidden-import", "winconpty", "--hidden-import", "codex_client",
+            "--hidden-import", "opencode_client", "--hidden-import", "claude_client",
+            "--hidden-import", "project_graph"]
     for src, dest in data:
         args += ["--add-data", f"{REPO / src}{os.pathsep}{dest}"]
     if sys.platform == "win32":

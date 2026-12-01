@@ -5,11 +5,13 @@ Covers the JSONL parsing invariants (usage dedup, tool pairing, sidechains,
 compaction), the 5h-block reconstruction, path-safety guards, and the HTTP
 auth/CSRF layer against a live server on an ephemeral port.
 """
+import base64
 import importlib.util
 import json
 import re
 import os
 import socket
+import sqlite3
 import shutil
 import subprocess
 import sys
@@ -19,7 +21,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -111,6 +112,20 @@ def test_timeline_kinds_and_title(session_file):
     assert s["title"] == "My Test Session"       # custom-title wins over first prompt
     assert s["model"] == "claude-fable-5"
     assert s["sidechain_msgs"] == 1              # skipped from the main timeline
+
+
+def test_context_window_from_the_sessions_statusline(session_file, tmp_path, monkeypatch):
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path / "app")
+    assert all("context_window" not in p for p in srv.parse_session(session_file)["context_series"])
+    st = tmp_path / "app" / "status" / "abc123.json"
+    st.parent.mkdir(parents=True)
+    st.write_text(json.dumps({"model": {"id": "claude-fable-5[1m]"},
+                              "context_window": {"context_window_size": 1000000}}))
+    s = srv.parse_session(session_file)
+    assert [p.get("context_window") for p in s["context_series"]] == [1000000] * 3
+    st.write_text(json.dumps({"model": {"id": "claude-other-5"},
+                              "context_window": {"context_window_size": 200000}}))
+    assert all("context_window" not in p for p in srv.parse_session(session_file)["context_series"])
 
 
 def test_tool_result_pairing(session_file):
@@ -343,7 +358,7 @@ def http_server(tmp_path_factory):
                   [rec_user("hello"), rec_assistant([{"type": "text", "text": "hi"}])])
     srv.Handler.root = root
     srv.SERVER_TOKEN = "a" * 48
-    server = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+    server = srv.Server(("127.0.0.1", 0), srv.Handler)     # no reverse DNS at bind (slow on CI Macs)
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     yield f"http://127.0.0.1:{server.server_address[1]}"
@@ -622,6 +637,45 @@ def test_claude_kind_never_falls_back_to_a_shell(monkeypatch):
         srv._env_cache.clear()
 
 
+def test_pi_kind_runs_pi_with_the_brief_or_refuses(monkeypatch, tmp_path):
+    """Pi is an optional terminal agent: PI_BIN (then the login PATH) finds it,
+    a brief is its first message (a leading "-" or "@" defused: pi has no `--`),
+    and without it the kind refuses instead of opening something else."""
+    fake = tmp_path / "pi"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    seen = {}
+
+    class FakeTerm:
+        def __init__(self, argv, cwd, **kw):
+            seen["argv"], seen["cwd"] = argv, cwd
+            self.id, self.alive = "t", True
+    monkeypatch.setattr(srv, "PosixTerm", FakeTerm)
+    monkeypatch.setattr(srv, "WindowsTerm", FakeTerm)
+    monkeypatch.setattr(srv, "HAS_TERMINAL", True)
+    monkeypatch.setenv("PI_BIN", str(fake))
+    monkeypatch.setattr(srv, "find_claude", lambda: None)
+    monkeypatch.setattr(srv.codex_client, "find_codex", lambda: None)
+    monkeypatch.delenv("OPENCODE_BIN", raising=False)
+    assert srv.pi_argv(r"C:\npm\pi.cmd", "@x  -y") == [r"C:\npm\pi.cmd", " @x -y"]   # shim flattening keeps the guard
+    srv.TERMS.clear()
+    try:
+        srv.start_term("pi", str(tmp_path), prompt="- fix the tests")
+        assert seen["argv"] == [str(fake), " - fix the tests"]
+        assert seen["cwd"] == str(tmp_path)
+        assert srv.agents_status()["agents"]["pi"] == {"found": True, "path": str(fake)}
+        monkeypatch.delenv("PI_BIN")
+        monkeypatch.setattr(srv, "login_path", lambda: str(tmp_path / "empty"))
+        assert srv.find_pi() is None
+        with pytest.raises(FileNotFoundError, match="PI_BIN"):
+            srv.start_term("pi", str(tmp_path))
+        a = srv.agents_status()["agents"]
+        assert set(a) == {"claude", "codex", "opencode", "pi"}
+        assert a["pi"] == {"found": False, "path": None}
+    finally:
+        srv.TERMS.clear()
+
+
 @posix_only
 def test_terminal_env_carries_login_path(monkeypatch):
     srv._env_cache["claude"] = "/nonexistent/claude"
@@ -649,6 +703,7 @@ def test_terminal_env_carries_login_path(monkeypatch):
 
 @posix_only
 def test_claude_gets_ember_prompt_unless_claude_md_has_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(srv, "local_agent_note", lambda: "")     # no local agent on this machine
     """Sessions started from Ember learn about Viz/Plan/comments without the
     user editing CLAUDE.md, and nobody pays for the block twice."""
     srv._env_cache["claude"] = "/nonexistent/claude"
@@ -970,10 +1025,10 @@ def test_plan_discovery_prefers_the_live_plan_then_dated_plans(plan_project):
 def test_plan_toggle_rewrites_only_the_marker(plan_project):
     f = plan_project / ".claude" / "plan.md"
     f.write_text("# Plan\n- [ ] alpha\n- [ ] beta\n")
-    out = srv.plan_toggle(plan_project, str(f), 1, "alpha", "done")
+    out = srv.plan_toggle(plan_project, str(f), 1, srv.line_rev("- [ ] alpha"), "done")
     assert f.read_text() == "# Plan\n- [x] alpha\n- [ ] beta\n"
     assert (out["done"], out["total"]) == (1, 2)
-    srv.plan_toggle(plan_project, str(f), 1, "alpha", "open")
+    srv.plan_toggle(plan_project, str(f), 1, srv.line_rev("- [x] alpha"), "open")
     assert f.read_text() == "# Plan\n- [ ] alpha\n- [ ] beta\n"
 
 
@@ -989,7 +1044,7 @@ def test_plan_toggle_refuses_when_the_line_moved(plan_project):
     f = plan_project / ".claude" / "plan.md"
     f.write_text("- [ ] alpha\n- [ ] beta\n")
     with pytest.raises(ValueError):                 # stale text from the client
-        srv.plan_toggle(plan_project, str(f), 0, "beta", "done")
+        srv.plan_toggle(plan_project, str(f), 0, srv.line_rev("- [ ] beta"), "done")
     with pytest.raises(ValueError):                 # not a checkbox line
         f.write_text("plain prose\n")
         srv.plan_toggle(plan_project, str(f), 0, None, "done")
@@ -1000,8 +1055,37 @@ def test_plan_toggle_refuses_when_the_line_moved(plan_project):
 def test_plan_toggle_preserves_crlf_and_indentation(plan_project):
     f = plan_project / ".claude" / "plan.md"
     f.write_bytes(b"# Plan\r\n  - [ ] indented\r\n")
-    srv.plan_toggle(plan_project, str(f), 1, "indented", "done")
+    srv.plan_toggle(plan_project, str(f), 1, srv.line_rev("  - [ ] indented"), "done")
     assert f.read_bytes() == b"# Plan\r\n  - [x] indented\r\n"
+
+
+def test_plan_toggle_ticks_a_long_item_and_keeps_spacing_and_mode(plan_project):
+    f = plan_project / ".claude" / "plan.md"
+    long = "-   [ ]   " + "word " * 100 + "\t"
+    f.write_text("# Plan\n" + long + "\n")
+    f.chmod(0o640)
+    item = [i for i in srv.plan_read(plan_project)["items"] if i["kind"] == "task"][0]
+    assert "truncated" in item["text"]                       # label truncated, rev is not
+    srv.plan_toggle(plan_project, str(f), item["line"], item["rev"], "done")
+    assert f.read_text() == "# Plan\n" + long.replace("[ ]", "[x]", 1) + "\n"
+    if os.name != "nt":                                      # Windows chmod only sets read-only
+        assert f.stat().st_mode & 0o777 == 0o640
+    assert not list(f.parent.glob("*.cdl-tmp"))
+
+
+def test_plan_toggle_refuses_an_outside_edit_during_the_write(plan_project, monkeypatch):
+    f = plan_project / ".claude" / "plan.md"
+    f.write_text("- [ ] alpha\n")
+    real = srv.tempfile.mkstemp
+
+    def edit_then_mkstemp(*a, **k):                         # Claude edits mid-write
+        f.write_text("- [ ] alpha\n- [ ] added by Claude\n")
+        return real(*a, **k)
+    monkeypatch.setattr(srv.tempfile, "mkstemp", edit_then_mkstemp)
+    with pytest.raises(ValueError, match="changed on disk"):
+        srv.plan_toggle(plan_project, str(f), 0, srv.line_rev("- [ ] alpha"), "done")
+    assert f.read_text() == "- [ ] alpha\n- [ ] added by Claude\n"
+    assert not list(f.parent.glob("*.cdl-tmp"))
 
 
 # ------------------------------------------------------- end-of-session improve
@@ -1268,6 +1352,20 @@ def test_review_refuses_a_stale_revision(figure):
         srv.review_write(str(figure), [], 0)
 
 
+def test_review_concurrent_writes_at_one_revision_admit_exactly_one(figure):
+    import concurrent.futures as cf
+    def save(i):
+        try:
+            srv.review_write(str(figure), [{"type": "point", "x": .1, "y": .1, "text": str(i)}], 0)
+            return True
+        except ValueError:
+            return False
+    with cf.ThreadPoolExecutor(8) as ex:
+        wins = list(ex.map(save, range(16)))
+    assert wins.count(True) == 1
+    assert srv.review_read(str(figure))["revision"] == 1
+
+
 def test_pdf_review_keeps_page_numbers(plan_project):
     pdf = plan_project / "paper.pdf"
     pdf.write_bytes(b"%PDF-1.4 fake")
@@ -1315,7 +1413,7 @@ def test_shipped_addons_manifest_is_complete():
     assert len(ids) == len(set(ids))
     for a in data["addons"]:
         assert srv.ADDON_ID_RE.fullmatch(a["id"]), a["id"]
-        assert a["check"]["kind"] in ("skill", "command", "plugin", "statusline", "hook", "mcp"), a["id"]
+        assert a["check"]["kind"] in ("skill", "command", "plugin", "statusline", "hook", "mcp", "program", "venv"), a["id"]
         for plat in ("posix", "windows"):
             assert a["install"][plat], f"{a['id']} has no {plat} commands"
         assert a["source"].startswith("https://"), a["id"]
@@ -1383,7 +1481,8 @@ def _joined_install_lines(plat):
     for a in data["addons"]:
         for key in ("install", "reinstall"):
             if a.get(key):
-                out[f"{a['id']}:{key}"] = " && ".join(a[key][plat]).replace("{hooks}", hooks)
+                out[f"{a['id']}:{key}"] = " && ".join(a[key][plat]).replace("{hooks}", hooks) \
+                    .replace("{appdata}", '"/Users/Jean Dupont/Library/Application Support/claude-devtools"')
     return out
 
 
@@ -1710,15 +1809,17 @@ def test_session_json_is_cached_until_the_file_changes(tmp_path, monkeypatch):
     f = tmp_path / "s.jsonl"
     write_session(f, [rec_user("hello")])
     calls = []
-    real = srv.parse_session
-    monkeypatch.setattr(srv, "parse_session", lambda p, **k: calls.append(p) or real(p, **k))
+    real = srv.live_state
+    monkeypatch.setattr(srv, "live_state", lambda p: calls.append(p) or real(p))
     monkeypatch.setattr(srv, "_session_cache", {})
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
     a = srv.session_json(f)
     assert srv.session_json(f) is a and len(calls) == 1          # hit
     with open(f, "a") as fh:                                      # live session grows
         fh.write(json.dumps(rec_user("more", uuid="u2")) + "\n")
     assert b"more" in srv.session_json(f) and len(calls) == 2
-    assert json.loads(a)["entries"] == real(tmp_path / "s.jsonl")["entries"][:1]
+    assert json.loads(a)["entries"] == srv.parse_session(f)["entries"][:1]
+    assert json.loads(a)["cursor"]                                # the first poll can patch
 
 
 # ---------------------------------------------------------------- tees (tools/devtools_hooks.py)
@@ -1790,21 +1891,243 @@ def test_official_limits_and_events_tail(tmp_path, monkeypatch):
     assert srv.events_since(10**9)["events"] == r["events"]      # rotated: restart at 0
 
 
-def test_session_tail_splices_to_a_full_parse(tmp_path):
+LIVE_KEYS = ("entries", "context_series", "context", "totals", "tool_counts", "title", "model")
+
+
+def _apply(client, r):
+    """What the live view does with a tail reply, on plain dicts."""
+    if r.get("unchanged"):
+        return client
+    if r.get("snapshot"):
+        return {k: r[k] for k in LIVE_KEYS}
+    assert (r["base"], r["series_base"], r["context_base"]) == (
+        len(client["entries"]), len(client["context_series"]), len(client["context"]))
+    for u in r["updates"]:
+        assert client["entries"][u["i"]]["id"] == u["id"]
+        client["entries"][u["i"]] = u["e"]
+    client["entries"] += r["entries"]
+    client["context_series"] += r["context_series"]
+    client["context"] += r["context"]
+    client.update(totals=r["totals"], tool_counts=r["tool_counts"], title=r["title"], model=r["model"])
+    return client
+
+
+def _full(f):
+    d = json.loads(json.dumps(srv.parse_session(f), ensure_ascii=False))
+    return {k: d[k] for k in LIVE_KEYS}
+
+
+def _tail(f, L):
+    r = json.loads(srv.session_tail(f, L["key"], L["cursor"]))
+    L["key"], L["cursor"] = r["key"], r.get("cursor", L["cursor"])
+    return r
+
+
+def test_live_patches_replay_to_a_full_parse(session_file, tmp_path, monkeypatch):
+    """Append a transcript a piece at a time (every line boundary, plus one
+    split inside a line); after each poll the patched copy equals a full parse.
+    Straddles a poll: a repeated requestId, tool use → result, a compaction
+    drop, attachments, a sidechain record and a late custom title."""
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
+    big = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 200_000,
+           "cache_creation_input_tokens": 0}
+    small = dict(big, cache_read_input_tokens=40_000)
+    extra = [
+        rec_attach({"type": "instructions", "files": [{"path": "/p/CLAUDE.md", "content": "y" * 80}]}),
+        rec_user("next", uuid="u5"),
+        rec_assistant([{"type": "tool_use", "id": "t9", "name": "Read", "input": {"file_path": "/a"}}],
+                      rid="r9", usage=big),
+        rec_assistant([{"type": "text", "text": "same request"}], rid="r9", usage=big),
+        rec_tool_result("t9", "body"),
+        {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"},
+        rec_assistant([{"type": "text", "text": "after"}], rid="r10", usage=small),
+        rec_user("<command-name>/improve</command-name>", uuid="u6"),
+        dict(rec_user("# Retrospective"), isMeta=True),             # titled from the row before it
+        rec_attach({"type": "queued_command", "prompt": "also X", "origin": {"kind": "human"}}),
+        {"type": "custom-title", "customTitle": "Renamed late"},
+    ]
+    lines = session_file.read_bytes().splitlines(keepends=True) + [
+        (json.dumps(r) + "\n").encode() for r in extra]
+    f = tmp_path / "live" / "s.jsonl"
+    f.parent.mkdir()
+    f.write_bytes(b"")
+    first = json.loads(srv.session_json(f))
+    L = {"key": first["key"], "cursor": first["cursor"]}
+    client = {k: first[k] for k in LIVE_KEYS}
+    for n, line in enumerate(lines):
+        parts = [line[:len(line) // 2], line[len(line) // 2:]] if n == 4 else [line]
+        for part in parts:
+            with open(f, "ab") as fh:
+                fh.write(part)
+            r = _tail(f, L)
+            assert not r.get("snapshot"), "an append must patch, never resend"
+            client = _apply(client, r)
+            assert client == _full(f)
+    assert client["title"] == "Renamed late" and client["context_series"][-1].get("compaction")
+    assert json.loads(srv.session_tail(f, L["key"], L["cursor"])) == {"key": L["key"], "unchanged": True}
+
+
+def test_late_tool_result_patches_the_earlier_turn(tmp_path, monkeypatch):
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
     f = tmp_path / "s.jsonl"
     use = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
-    write_session(f, [rec_user("go"), rec_assistant([use])])
-    first = srv.session_tail(f, "", 0)
-    ents = first["entries"]
-    r = srv.session_tail(f, first["key"], len(ents))
-    assert r == {"key": first["key"], "unchanged": True}          # nothing moved: just a stat
-    with open(f, "a") as fh:                                     # the tool result lands later
-        fh.write(json.dumps({"type": "user", "uuid": "u9", "timestamp": "2026-07-28T10:00:09.000Z",
-                             "message": {"role": "user", "content": [
-                                 {"type": "tool_result", "tool_use_id": "t1", "content": "a.txt"}]}}) + "\n")
-    r = srv.session_tail(f, first["key"], len(ents))
-    spliced = ents[:r["start"]] + r["entries"]
-    assert spliced == srv.parse_session(f)["entries"] and r["total"] == len(spliced)
+    write_session(f, [rec_user("go"), rec_assistant([use]), rec_user("and then", uuid="u2")])
+    first = json.loads(srv.session_json(f))
+    L = {"key": first["key"], "cursor": first["cursor"]}
+    with open(f, "a") as fh:                                     # the result lands after the next prompt
+        fh.write(json.dumps(rec_tool_result("t1", "a.txt", tur={"stdout": "a.txt"})) + "\n")
+    r = _tail(f, L)
+    assert r["entries"] == [] and r["base"] == 3
+    assert [(u["i"], u["id"], u["e"]["result"]) for u in r["updates"]] == [(1, "t1", "a.txt")]
+
+
+def test_live_cursor_window_is_bounded(tmp_path, monkeypatch):
+    """Only the last LIVE_MARKS cursors patch; older ones get a snapshot, and
+    pruning the late-update log never loses a result a current cursor needs."""
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
+    monkeypatch.setattr(srv, "LIVE_MARKS", 2)
+    f = tmp_path / "s.jsonl"
+    use = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
+    write_session(f, [rec_user("go")])
+    first = json.loads(srv.session_json(f))
+    L, cursors = {"key": first["key"], "cursor": first["cursor"]}, []
+    client = {k: first[k] for k in LIVE_KEYS}
+    for rec in [rec_assistant([use], rid="r1"), rec_assistant([use | {"id": "t2"}], rid="r2"),
+                rec_user("more", uuid="u3"), rec_tool_result("t1", "x", tur={"stdout": "late"}),
+                rec_tool_result("t2", "y", tur={"stdout": "later"})]:
+        cursors.append(L["cursor"])
+        with open(f, "a") as fh:
+            fh.write(json.dumps(rec) + "\n")
+        r = _tail(f, L)
+        assert not r.get("snapshot")
+        client = _apply(client, r)
+        assert client == _full(f)
+    assert [e.get("result") for e in client["entries"] if e["kind"] == "tool"] == ["late", "later"]
+    lv = srv._live[f]
+    assert len(lv.marks) == 2 and all(o > next(iter(lv.marks)) for o, _ in lv.upd)    # log pruned too
+    old = json.loads(srv.session_tail(f, "", cursors[-3]))
+    assert old.get("snapshot") and {k: old[k] for k in LIVE_KEYS} == _full(f)
+
+
+@pytest.mark.parametrize("how", ["truncate", "rewrite-in-place", "replace"])
+def test_live_falls_back_to_a_snapshot_when_the_file_is_rewritten(tmp_path, monkeypatch, how):
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
+    f = tmp_path / "s.jsonl"
+    write_session(f, [rec_user("one"), rec_user("two", uuid="u2"), rec_user("three", uuid="u3")])
+    first = json.loads(srv.session_json(f))
+    L = {"key": first["key"], "cursor": first["cursor"]}
+    if how == "truncate":
+        write_session(f, [rec_user("one")])
+    elif how == "rewrite-in-place":                              # same inode, longer, other early bytes
+        ino = f.stat().st_ino
+        body = "".join(json.dumps(rec_user(f"other {i}", uuid=f"x{i}")) + "\n" for i in range(5)).encode()
+        with open(f, "r+b") as fh:
+            fh.write(body)
+        assert f.stat().st_ino == ino
+    else:
+        g = tmp_path / "new.jsonl"
+        write_session(g, [rec_user("replaced"), rec_user("two", uuid="u2"), rec_user("three", uuid="u3"),
+                          rec_user("four", uuid="u4")])
+        os.replace(g, f)
+    r = _tail(f, L)
+    assert r.get("snapshot") is True
+    assert {k: r[k] for k in LIVE_KEYS} == _full(f)
+    assert json.loads(srv.session_tail(f, "", "stale:0")).get("snapshot")    # unknown cursor too
+
+
+def _paged_session(f, turns=12):
+    """Turns of a prompt, a reminder, a queued message, a tool call with its
+    result and an answer, with a slash command and an error along the way."""
+    recs = []
+    for t in range(turns):
+        use = {"type": "tool_use", "id": f"t{t}", "name": "Skill" if t == 3 else "Bash", "input": {"n": t}}
+        recs += [rec_user(f"prompt {t}", uuid=f"u{t}"),
+                 rec_user(" <system-reminder>r</system-reminder>", uuid=f"r{t}"),
+                 rec_attach({"type": "queued_command", "prompt": f"also {t}", "origin": {"kind": "human"}}),
+                 rec_assistant([use], rid=f"q{t}"),
+                 rec_tool_result(f"t{t}", f"out {t}"),
+                 rec_assistant([{"type": "text", "text": f"answer {t}"}], rid=f"q{t}")]
+        if t == 5:
+            recs.append(rec_user("<command-name>/clear</command-name>", uuid="c5"))
+    write_session(f, recs)
+
+
+def test_the_initial_load_sends_the_last_turns_and_stubs_before_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
+    monkeypatch.setattr(srv, "_session_cache", {})
+    monkeypatch.setattr(srv, "WINDOW_ENTRIES", 14)
+    f = tmp_path / "s.jsonl"
+    _paged_session(f)
+    full = json.loads(json.dumps(srv.parse_session(f), ensure_ascii=False))["entries"]
+    d = json.loads(srv.session_json(f))
+    a = d["from"]
+    assert 0 < a and len(d["entries"]) == len(full) and d["entries"][a:] == full[a:]
+    assert full[a]["kind"] == "user" and full[a]["text"].startswith("prompt")       # a turn start
+    assert len(full) - a <= 14 and len(full) - full.index(next(
+        e for e in reversed(full[:a]) if e.get("text", "").startswith("prompt"))) > 14
+    for e, s in zip(full[:a], d["entries"][:a]):
+        assert s.pop("stub") == 1
+        assert s == {k: e[k] for k in srv.STUB_FIELDS if e.get(k)} | (
+            {"text": "<system-reminder>"} if "<system-reminder>" in e.get("text", "") else {})
+    # the stubs keep what turn starts and the jump chips read
+    assert [e.get("cmd") for e in d["entries"][:a] if e["kind"] == "command"] == ["/clear"]
+    assert any(e.get("queued") for e in d["entries"][:a])
+    # ranges fill the stubs back to the full parse, clamped at both ends
+    cur = d["cursor"]
+    got = json.loads(srv.session_range(f, cur, -5, 3))
+    assert got["from"] == 0 and got["entries"] == full[:3]
+    assert json.loads(srv.session_range(f, cur, a - 2, 10 ** 6))["entries"] == full[a - 2:]
+    assert json.loads(srv.session_range(f, cur, 4, 4))["entries"] == []
+    assert json.loads(srv.session_range(f, cur, 0, 0, find="ANSWER 2"))["index"] == next(
+        i for i, e in enumerate(full) if e.get("text") == "answer 2")
+    assert json.loads(srv.session_range(f, cur, 0, 0, find='"n":7'))["index"] == next(
+        i for i, e in enumerate(full) if e.get("id") == "t7")                    # tool input, JSON.stringify spacing
+    assert json.loads(srv.session_range(f, cur, 0, 0, find="absent"))["index"] == -1
+
+
+def test_the_window_keeps_a_whole_last_turn_and_small_sessions_whole(tmp_path, monkeypatch):
+    monkeypatch.setattr(srv, "WINDOW_ENTRIES", 3)
+    E = [{"kind": "user", "text": "p"}] + [{"kind": "assistant", "text": "x"}] * 6
+    assert srv.window_start(E) == 0                          # one turn: all of it
+    E2 = E + [{"kind": "user", "text": "q"}] + [{"kind": "tool"}] * 5
+    assert srv.window_start(E2) == 7                         # longer than the cap, still whole
+    assert srv.window_start(E2[:3]) == 0                     # fits
+    assert srv.window_start([{"kind": "user", "text": "\ufeff<system-reminder>"}] * 9) == 0   # no prompt
+    assert srv.window_start([{"kind": "assistant"}] * 2 + [{"kind": "command", "cmd": "/x"}]
+                            + [{"kind": "user", "queued": True, "text": "q"}] * 4) == 2
+
+
+def test_a_range_for_a_replaced_file_or_an_old_epoch_is_a_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
+    monkeypatch.setattr(srv, "_session_cache", {})
+    monkeypatch.setattr(srv, "WINDOW_ENTRIES", 14)
+    f = tmp_path / "s.jsonl"
+    _paged_session(f)
+    cur = json.loads(srv.session_json(f))["cursor"]
+    g = tmp_path / "new.jsonl"
+    _paged_session(g, turns=9)
+    os.replace(g, f)
+    r = json.loads(srv.session_range(f, cur, 0, 5))
+    assert r["snapshot"] and r["cursor"] != cur and r["from"] > 0
+    full = json.loads(json.dumps(srv.parse_session(f), ensure_ascii=False))["entries"]
+    assert len(r["entries"]) == len(full) and r["entries"][r["from"]:] == full[r["from"]:]
+    assert json.loads(srv.session_range(f, r["cursor"], 0, 2))["entries"] == full[:2]
+    srv._live.clear()                                        # evicted: a new epoch, same bytes
+    assert json.loads(srv.session_range(f, r["cursor"], 0, 2)).get("snapshot")
+    assert json.loads(srv.session_range(f, "", 0, 0, find="x")).get("snapshot")
+
+
+def test_a_live_patch_after_a_paged_open_still_appends(tmp_path, monkeypatch):
+    monkeypatch.setattr(srv, "_live", srv.collections.OrderedDict())
+    monkeypatch.setattr(srv, "_session_cache", {})
+    monkeypatch.setattr(srv, "WINDOW_ENTRIES", 14)
+    f = tmp_path / "s.jsonl"
+    _paged_session(f)
+    d = json.loads(srv.session_json(f))
+    with open(f, "a") as fh:
+        fh.write(json.dumps(rec_user("prompt new", uuid="un")) + "\n")
+    r = json.loads(srv.session_tail(f, d["key"], d["cursor"]))
+    assert not r.get("snapshot") and r["base"] == len(d["entries"]) and r["entries"][0]["text"] == "prompt new"
 
 
 @pytest.mark.skipif(not getattr(srv, "HAS_PTY", False), reason="POSIX pty only")
@@ -2939,3 +3262,826 @@ def test_explicit_claude_config_dir_for_the_default_passes_through(monkeypatch, 
     assert srv.child_config_env({}, root=tmp_path / ".claude")["CLAUDE_CONFIG_DIR"] == str(tmp_path / ".claude")
     monkeypatch.setattr(srv, "LAUNCH_CONFIG_DIR", None)
     assert "CLAUDE_CONFIG_DIR" not in srv.child_config_env({"CLAUDE_CONFIG_DIR": "x"}, root=tmp_path / ".claude")
+
+
+# ---------------------------------------------------------------- tasks and codex
+
+@pytest.fixture
+def tasks_home(plan_project, monkeypatch, tmp_path):
+    monkeypatch.setattr(srv, "TASKS_FILE", tmp_path / "app" / "tasks.json")
+    monkeypatch.setattr(srv, "SNAP_DIR", tmp_path / "app" / "snapshots")
+    monkeypatch.setattr(srv, "BASES_DIR", tmp_path / "app" / "bases")
+    monkeypatch.setattr(srv, "CODEX", None)
+    return plan_project
+
+
+def test_a_task_starts_from_a_plain_folder_and_links_sessions_once(tasks_home):
+    (tasks_home / ".claude" / "plan.md").write_text("- [x] one\n- [ ] two\n")
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "Fix the figure labels\nmore detail"})
+    assert t["title"] == "Fix the figure labels" and t["sessions"] == []
+    for _ in range(2):
+        srv.task_put({"id": t["id"], "link": {"provider": "claude", "id": "abc-123"}})
+    t = srv.task_put({"id": t["id"], "link": {"provider": "codex", "id": "abc-123", "root": "/c"}})
+    # the same id from two providers stays two sessions
+    assert [(s["provider"], s["id"]) for s in t["sessions"]] == [("claude", "abc-123"), ("codex", "abc-123")]
+    v = srv.tasks_view()[0]
+    assert v["plan_progress"]["done"] == 1 and v["plan_progress"]["total"] == 2
+    assert v["attention"] == []
+
+
+def test_task_put_refuses_bad_input(tasks_home):
+    with pytest.raises(ValueError):
+        srv.task_put({"brief": "no folder"})
+    with pytest.raises(ValueError):
+        srv.task_put({"cwd": "/etc"})                               # outside $HOME
+    t = srv.task_put({"cwd": str(tasks_home)})
+    with pytest.raises(ValueError):
+        srv.task_put({"id": t["id"], "link": {"provider": "other", "id": "x"}})
+    with pytest.raises(ValueError):
+        srv.task_put({"id": t["id"], "link": {"provider": "claude", "id": "../x"}})
+    with pytest.raises(ValueError):
+        srv.task_put({"id": "nope", "brief": "x"})
+
+
+def test_codex_endpoints_start_link_and_approve(tasks_home, http_server):
+    srv.CODEX = srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")])
+    try:
+        tok = {"X-Devtools-Token": "a" * 48, "Content-Type": "application/json"}
+        t = srv.task_put({"cwd": str(tasks_home), "brief": "run the tests"})
+        code, body = fetch(http_server + "/api/codex/start", "POST", tok, json.dumps(
+            {"cwd": str(tasks_home), "text": "please run the tests", "task": t["id"]}).encode())
+        assert code == 200, body
+        tid = json.loads(body)["thread"]["id"]
+        assert json.loads(body)["task"]["sessions"][0] == {**json.loads(body)["task"]["sessions"][0],
+                                                           "provider": "codex", "id": tid}
+        ask = None
+        for _ in range(50):
+            _, body = fetch(http_server + f"/api/codex/events?since=0&thread={tid}&wait=0.2", headers=tok)
+            ask = next((e for e in json.loads(body)["events"] if e["method"] == "ember/approval"), None)
+            if ask:
+                break
+        assert ask and srv.tasks_view()[0]["attention"] == [{"provider": "codex", "id": tid, "why": "approval"}]
+        assert isinstance(ask["params"]["id"], int)                     # as the real Codex numbers its requests
+        code, _ = fetch(http_server + "/api/codex/approve", "POST", tok,      # as the page sends it: text
+                        json.dumps({"id": str(ask["params"]["id"]), "decision": "accept"}).encode())
+        assert code == 200 and srv.tasks_view()[0]["attention"] == []
+        code, _ = fetch(http_server + "/api/codex/approve", "POST", tok,
+                        json.dumps({"id": ask["params"]["id"], "decision": "accept"}).encode())
+        assert code == 409                                         # answered once only
+    finally:
+        srv.CODEX.close()
+
+
+def test_opencode_endpoints_start_link_approve_and_label_the_model(tasks_home, http_server, monkeypatch):
+    monkeypatch.setattr(srv, "OPENCODE", srv.opencode_client.Server(
+        binary=[sys.executable, str(HERE / "fake_opencode.py")]))
+    try:
+        tok = {"X-Devtools-Token": "a" * 48, "Content-Type": "application/json"}
+        t = srv.task_put({"cwd": str(tasks_home), "brief": "run the tests"})
+        code, body = fetch(http_server + "/api/opencode/start", "POST", tok, json.dumps(
+            {"cwd": str(tasks_home), "text": "please run the tests", "task": t["id"]}).encode())
+        assert code == 200, body
+        sid = json.loads(body)["session"]["id"]
+        assert json.loads(body)["task"]["sessions"][0]["provider"] == "opencode"
+        ask, end = None, time.monotonic() + 30     # a deadline, not a count: a poll with events returns at once
+        while not ask and time.monotonic() < end:
+            _, body = fetch(http_server + f"/api/opencode/events?since=0&session={sid}&wait=0.2", headers=tok)
+            ask = next((e for e in json.loads(body)["events"] if e["method"] == "ember/approval"), None)
+            if not ask:
+                time.sleep(0.1)
+        assert ask and srv.tasks_view()[0]["attention"] == [{"provider": "opencode", "id": sid, "why": "approval"}]
+        code, _ = fetch(http_server + "/api/opencode/approve", "POST", tok,
+                        json.dumps({"id": ask["params"]["id"], "decision": "accept"}).encode())
+        assert code == 200 and srv.tasks_view()[0]["attention"] == []
+        end = time.monotonic() + 30
+        while True:
+            msgs = srv.task_messages(None, "opencode", str(tasks_home), sid)
+            if (msgs and msgs[-1]["role"] == "agent") or time.monotonic() > end:
+                break
+            time.sleep(0.1)
+        assert msgs[-1] == {"role": "agent", "text": "echo: please run the tests",
+                            "model": "ollama/qwen-fake", "where": "local"}
+        assert any(m["role"] == "tool" and "make test" in m["text"] for m in msgs)
+        d = srv.handoff_draft(None, t["id"], "claude")
+        assert "Where OpenCode got to" in d["text"] and "OpenCode session " + sid in d["text"]
+    finally:
+        srv.OPENCODE.close()
+
+
+def test_a_plain_folder_task_reviews_against_its_snapshot(tasks_home):
+    (tasks_home / "notes.md").write_text("one\ntwo\nthree\n")
+    (tasks_home / "gone.txt").write_text("bye\n")
+    (tasks_home / ".env").write_text("SECRET=1\n")                  # never copied
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "edit notes"})
+    assert not (srv.SNAP_DIR / t["id"] / ".env").exists()
+    (tasks_home / "notes.md").write_text("one\n2\nthree\n")
+    (tasks_home / "gone.txt").unlink()
+    (tasks_home / "new.txt").write_text("hello\n")
+    d = srv.folder_diff(t["id"], str(tasks_home))
+    by = {f["path"]: f for f in d["files"]}
+    assert d["snapshot"] and set(by) == {"notes.md", "gone.txt", "new.txt"}
+    assert (by["notes.md"]["added"], by["notes.md"]["removed"]) == (1, 1)
+    assert by["new.txt"]["status"] == "added" and by["gone.txt"]["status"] == "deleted"
+    assert [l["text"] for l in by["notes.md"]["lines"] if l["t"] == "+"] == ["2"]
+    srv.task_put({"id": t["id"], "snapshot": True})                  # "mark as reviewed"
+    assert srv.folder_diff(t["id"], str(tasks_home))["files"] == []
+
+
+def test_review_keeps_the_reviewed_figure_for_compare(figure):
+    srv.review_write(str(figure), [{"type": "point", "x": .5, "y": .5, "text": "bigger"}], 0)
+    keep = figure.parent / ".review" / "fig.png.reviewed.png"
+    assert keep.read_bytes() == b"\x89PNG fake v1"
+    assert srv.review_read(str(figure))["before"] is None          # not regenerated yet
+    figure.write_bytes(b"\x89PNG fake v2")                          # the agent re-renders it
+    d = srv.review_read(str(figure))
+    assert d["stale"] and d["before"] == str(keep)
+    assert keep.read_bytes() == b"\x89PNG fake v1"                  # both versions on disk
+    d = srv.review_write(str(figure), d["comments"], d["revision"])   # an edit while comments are open
+    assert keep.read_bytes() == b"\x89PNG fake v1" and d["stale"] and d["before"] == str(keep)
+    done = [dict(c, status="resolved") for c in d["comments"]]
+    srv.review_write(str(figure), done, d["revision"])             # all resolved: the comments are on v2
+    assert keep.read_bytes() == b"\x89PNG fake v2" and srv.review_read(str(figure))["before"] is None
+
+
+def test_a_handoff_draft_carries_brief_progress_files_comments_checks_and_source(tasks_home, tmp_path):
+    root = tmp_path / "claude-root"
+    (tasks_home / ".claude" / "plan.md").write_text("- [x] chose log scale\n- [ ] relabel axes\n")
+    (tasks_home / "fig.R").write_text("plot(x)\n")
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "Fix the figure axes"})
+    (tasks_home / "fig.R").write_text("plot(log(x))\n")
+    (tasks_home / ".review").mkdir()
+    (tasks_home / ".review" / "fig.png.json").write_text(json.dumps({"comments": [
+        {"x": .5, "y": .25, "text": "axis label too small", "status": "open"},
+        {"x": .1, "y": .1, "text": "done already", "status": "resolved"}]}))
+    sid = "sess-1"
+    write_session(root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(tasks_home)) / f"{sid}.jsonl", [
+        {**rec_user("fix the axes"), "cwd": str(tasks_home)},
+        rec_assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "Rscript -e 'testthat::test_dir(\"tests\")'"}}], rid="r1"),
+        rec_tool_result("t1", "ok"),
+        rec_assistant([{"type": "text", "text": "Switched to a log scale; labels still to do."}], rid="r2")])
+    srv.task_put({"id": t["id"], "link": {"provider": "claude", "id": sid, "root": str(root)}})
+    d = srv.handoff_draft(root, t["id"], "codex")
+    txt = d["text"]
+    assert (d["from"], d["to"]) == ("claude", "codex")
+    for want in ("Handoff to Codex", "Fix the figure axes", "Switched to a log scale",
+                 "- [x] chose log scale", "- [ ] relabel axes", "fig.R (+1 −1)",
+                 "against the folder as it was when the task started", "axis label too small",
+                 "testthat", "Claude Code session sess-1"):
+        assert want in txt, want
+    assert "done already" not in txt
+
+
+def test_codex_usage_never_starts_codex_for_someone_who_does_not_use_it(tasks_home):
+    srv.CODEX = srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")])
+    srv._codex_usage.update(t=0, v=None)
+    try:
+        assert srv.codex_usage() == {"found": True, "idle": True} and not srv.CODEX.alive()
+        srv.CODEX.start()                                       # used in Ember: now it is read
+        u = srv.codex_usage()
+        assert u["plan"] == "plus" and [w["mins"] for w in u["windows"]] == [300, 10080]
+    finally:
+        srv.CODEX.close()
+    srv.CODEX = srv.codex_client.AppServer()
+    srv.CODEX.binary = None                                     # not installed at all
+    assert srv.codex_usage() == {"found": False}
+
+
+def test_a_small_brief_gets_the_biggest_fitting_coding_model_and_a_big_one_none():
+    gb = 1024 ** 3
+    models = [{"runtime": "ollama", "id": "qwen2.5:0.5b", "size_bytes": int(0.4 * gb)},
+              {"runtime": "ollama", "id": "qwen2.5-coder:7b", "size_bytes": int(4.7 * gb)},
+              {"runtime": "lmstudio", "id": "qwen2.5-coder-32b", "size_bytes": 20 * gb}]
+    s = srv.local_suggestion("Fix the typo in the README title", models, {"ram": 32 * gb})
+    assert s["suggest"] and s["model"] == "qwen2.5-coder:7b"            # 20 GB > half of 32 GB
+    s = srv.local_suggestion("Fix the typo", models, {"ram": 64 * gb})
+    assert s["model"] == "qwen2.5-coder-32b" and s["runtime"] == "lmstudio"
+    assert not srv.local_suggestion("Refactor the database schema across modules", models, {"ram": 64 * gb})["suggest"]
+    assert not srv.local_suggestion("Fix the typo", models, {"ram": 0.5 * gb})["suggest"]
+    assert srv.local_suggestion("rename x", [], {"ram": 32 * gb})["why"] == "no local model downloaded"
+    spec = srv.machine_specs()
+    assert spec["cpus"] and (spec["ram"] is None or spec["ram"] > gb)
+
+
+# ---------------------------------------------------------------- document preview (MarkItDown)
+
+def make_docx(path, paragraphs, table):
+    """A minimal real .docx (stdlib zip): paragraphs, then one table."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    par = lambda t: f"<w:p><w:r><w:t>{escape(t)}</w:t></w:r></w:p>"
+    rows = "".join("<w:tr>" + "".join(f"<w:tc>{par(c)}</w:tc>" for c in r) + "</w:tr>" for r in table)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml",
+                   f'<?xml version="1.0" encoding="UTF-8"?><w:document {W}><w:body>'
+                   + "".join(par(p) for p in paragraphs) + f"<w:tbl>{rows}</w:tbl></w:body></w:document>")
+
+
+@pytest.fixture
+def doc_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))   # a throwaway home, not the real one
+    d = tmp_path / "docs"
+    d.mkdir()
+    srv._doc_cache.clear()
+    yield d
+    srv._doc_cache.clear()
+    shutil.rmtree(d)
+
+
+@pytest.fixture
+def fake_markitdown(tmp_path, monkeypatch):
+    """MARKITDOWN_BIN -> tests/fake_markitdown.py; returns a run counter."""
+    if os.name == "nt":
+        pytest.skip("the stub converter is a shebang script")
+    exe = tmp_path / "markitdown"
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE / "fake_markitdown.py"}" "$@"\n')
+    exe.chmod(0o755)
+    calls = tmp_path / "calls"
+    monkeypatch.setenv("MARKITDOWN_BIN", str(exe))
+    monkeypatch.setenv("FAKE_MARKITDOWN_LOG", str(calls))
+    return lambda: len(calls.read_text()) if calls.exists() else 0
+
+
+def test_doc_markdown_converts_hashes_and_caches_by_revision(doc_home, fake_markitdown):
+    import hashlib
+    f = doc_home / "plan.docx"
+    f.write_bytes(b"revision one")
+    code, r = srv.doc_markdown(str(f))
+    assert code == 200 and "| Coffee | 3 |" in r["markdown"] and "Café" in r["markdown"]
+    assert "# Report docx" in r["markdown"]                 # extension hint, bytes on stdin
+    assert r["sha256"] == hashlib.sha256(b"revision one").hexdigest()
+    assert r["path"] == str(f.resolve()) and r["truncated"] is False
+    assert srv.doc_markdown(str(f))[1] is r and fake_markitdown() == 1   # cache hit
+    f.write_bytes(b"revision two!")                         # new size and mtime: converted again
+    code, r2 = srv.doc_markdown(str(f))
+    assert fake_markitdown() == 2 and r2["sha256"] == hashlib.sha256(b"revision two!").hexdigest()
+
+
+def test_doc_markdown_refuses_and_explains(doc_home, fake_markitdown, monkeypatch):
+    (doc_home / "notes.txt").write_text("x")
+    assert srv.doc_markdown(str(doc_home / "notes.txt"))[0] == 415
+    (doc_home / "passwords.xlsx").write_bytes(b"x")
+    assert srv.doc_markdown(str(doc_home / "passwords.xlsx"))[0] == 403
+    assert srv.doc_markdown(str(doc_home / "missing.pptx"))[0] == 404
+    with pytest.raises(ValueError):                         # outside home: the handler's 404
+        srv.doc_markdown("/etc/hosts.docx")
+    (doc_home / "bad.pptx").write_bytes(b"BROKEN")
+    code, r = srv.doc_markdown(str(doc_home / "bad.pptx"))
+    assert code == 422 and r["error"].endswith("ValueError: not a zip file")
+    (doc_home / "long.xlsx").write_bytes(b"x")
+    monkeypatch.setattr(srv, "DOC_MAX_CHARS", 10)
+    code, r = srv.doc_markdown(str(doc_home / "long.xlsx"))
+    assert code == 200 and r["truncated"] and len(r["markdown"]) == 10
+    monkeypatch.setenv("MARKITDOWN_BIN", str(doc_home / "no-such-converter"))
+    srv._doc_cache.clear()
+    code, r = srv.doc_markdown(str(doc_home / "long.xlsx"))
+    assert code == 503 and r["setup"] and "Add-ons" in r["error"]
+    assert not srv.addon_installed({"kind": "venv", "name": "markitdown"})
+
+
+def test_doc_markdown_over_http_and_the_addon_check(http_server, doc_home, fake_markitdown):
+    f = doc_home / "deck.pptx"
+    f.write_bytes(b"slides")
+    url = http_server + "/api/doc/markdown?path=" + urllib.parse.quote(str(f))
+    code, body = fetch(url, headers={"X-Devtools-Token": "a" * 48})
+    assert code == 200 and json.loads(body)["markdown"].startswith("# Report pptx")
+    assert fetch(url)[0] == 401
+    assert srv.addon_installed({"kind": "venv", "name": "markitdown"})
+    assert not srv.addon_installed({"kind": "venv", "name": "other"})
+    shipped = {a["id"]: a for a in json.loads((HERE.parent / "addons.json").read_text())["addons"]}
+    assert shipped["markitdown"]["check"] == {"kind": "venv", "name": "markitdown"}
+
+
+REAL_MARKITDOWN = srv.APP_DIR / "markitdown" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+@pytest.mark.skipif(not REAL_MARKITDOWN.is_file(), reason="MarkItDown add-on not installed")
+def test_real_markitdown_reads_docx_pptx_and_xlsx(doc_home, monkeypatch):
+    monkeypatch.delenv("MARKITDOWN_BIN", raising=False)
+    make_docx(doc_home / "memo.docx", ["Résumé of the plan"], [["Step", "Owner"], ["Draft", "Ana"]])
+    # the add-on's own python has openpyxl and python-pptx (the xlsx/pptx extras)
+    subprocess.run([str(REAL_MARKITDOWN), "-c", """
+import sys
+from openpyxl import Workbook
+from pptx import Presentation
+wb = Workbook(); ws = wb.active; ws.title = "Budget"
+for r in (["Item", "Cost"], ["Coffee", 3]): ws.append(r)
+wb.save(sys.argv[1])
+p = Presentation(); s = p.slides.add_slide(p.slide_layouts[1])
+s.shapes.title.text = "Quarterly plan"; s.placeholders[1].text = "Ship the connector"
+p.save(sys.argv[2])
+""", str(doc_home / "budget.xlsx"), str(doc_home / "deck.pptx")], check=True, timeout=120)
+    want = {"memo.docx": ["Résumé of the plan", "| Step | Owner |", "| Draft | Ana |"],
+            "budget.xlsx": ["## Budget", "| Item | Cost |", "| Coffee | 3 |"],
+            "deck.pptx": ["# Quarterly plan", "Ship the connector"]}
+    for name, needles in want.items():
+        code, r = srv.doc_markdown(str(doc_home / name))
+        assert code == 200, (name, r)
+        for n in needles:
+            assert n in r["markdown"], (name, n, r["markdown"])
+
+
+def test_a_task_figure_compares_with_its_start_in_plain_folders_and_git(tasks_home):
+    plain = tasks_home / "plain"
+    plain.mkdir()
+    (plain / "fig.png").write_bytes(b"\x89PNG v1")
+    t = srv.task_put({"cwd": str(plain), "brief": "fix the figure"})
+    assert srv.review_read(str(plain / "fig.png"), t["id"])["before"] is None      # unchanged yet
+    (plain / "fig.png").write_bytes(b"\x89PNG v2")
+    before = srv.review_read(str(plain / "fig.png"), t["id"])["before"]
+    assert Path(before).read_bytes() == b"\x89PNG v1"
+    repo = tasks_home / "repo"
+    (repo / "out").mkdir(parents=True)
+    (repo / "out" / "fig.png").write_bytes(b"\x89PNG head")
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    run("init", "-q"); run("add", "-A"); run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    t2 = srv.task_put({"cwd": str(repo), "brief": "fix it"})
+    (repo / "out" / "fig.png").write_bytes(b"\x89PNG work")
+    before = srv.review_read(str(repo / "out" / "fig.png"), t2["id"])["before"]
+    assert Path(before).read_bytes() == b"\x89PNG head"
+    assert srv.review_read(str(repo / "out" / "fig.png"))["before"] is None           # outside a task: as before
+
+
+def test_a_plain_folder_review_lists_a_changed_figure(tasks_home):
+    (tasks_home / "fig.png").write_bytes(b"\x89PNG\x00 v1")
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "redo the figure"})
+    (tasks_home / "fig.png").write_bytes(b"\x89PNG\x00 v2")
+    (tasks_home / "new.png").write_bytes(b"\x89PNG\x00 new")
+    by = {f["path"]: f for f in srv.folder_diff(t["id"], str(tasks_home))["files"]}
+    assert by["fig.png"]["binary"] and by["fig.png"]["status"] == "modified"
+    assert by["new.png"]["status"] == "added"
+
+
+def test_claude_and_codex_hear_about_a_local_agent_only_when_one_is_ready(monkeypatch):
+    monkeypatch.setattr(srv, "_local_note", {"t": 0, "v": ""})
+    monkeypatch.setattr(srv.opencode_client, "local_models", lambda: [{"runtime": "ollama", "id": "qwen2.5-coder:7b", "size_bytes": 1}])
+    monkeypatch.setattr(srv, "opencode", lambda: type("O", (), {"binary": "/x/opencode"})())
+    note = srv.local_agent_note()
+    assert "qwen2.5-coder:7b" in note and "Never hand over" in note
+    args = srv.ember_prompt_args()
+    assert args and note in args[-1]
+    monkeypatch.setattr(srv, "_local_note", {"t": 0, "v": ""})
+    monkeypatch.setattr(srv.opencode_client, "local_models", lambda: [])
+    assert srv.local_agent_note() == ""                          # no local model: nothing added
+
+
+# ---------------------------------------------------------------- provider adapter contract
+
+@pytest.mark.parametrize("pid", ["claude", "codex", "opencode"])
+def test_every_provider_meets_the_same_contract(pid, tasks_home, tmp_path, monkeypatch):
+    """One session per provider, each from its fake, read through PROVIDERS alone:
+    a name, found(), plain messages of the same shape, and a waiting() set."""
+    import importlib.util as iu
+    p = srv.PROVIDERS[pid]
+    cwd = str(tasks_home)
+    if pid == "claude":
+        root = tmp_path / "claude-root"
+        monkeypatch.setattr(srv, "find_claude", lambda: "/fake/claude")
+        write_session(root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd) / "s1.jsonl",
+                      [{**rec_user("hello"), "cwd": cwd},
+                       rec_assistant([{"type": "text", "text": "echo: hello"}], rid="r1")])
+        sid = "s1"
+    elif pid == "codex":
+        root = None
+        monkeypatch.setattr(srv, "CODEX", srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]))
+        monkeypatch.setenv("CODEX_BIN", str(HERE / "fake_codex.py"))      # found() without a real Codex (CI)
+        sid = srv.CODEX.start_thread(cwd, "hello")["thread"]["id"]
+    else:
+        root = None
+        monkeypatch.setattr(srv, "OPENCODE", srv.opencode_client.Server(binary=[sys.executable, str(HERE / "fake_opencode.py")]))
+        srv.OPENCODE.start()
+        sid = srv.OPENCODE.start_session(cwd, "hello")["id"]
+    try:
+        assert p.name and p.found() is True
+        for _ in range(50):                                      # the reply may still be streaming
+            msgs = srv.task_messages(root, pid, cwd, sid)
+            if any(m["role"] == "agent" for m in msgs):
+                break
+            time.sleep(0.1)
+        assert {m["role"] for m in msgs} <= {"user", "agent", "tool"}
+        assert all(isinstance(m["text"], str) for m in msgs)
+        assert ("user", "hello") in [(m["role"], m["text"]) for m in msgs]
+        assert any(m["role"] == "agent" and "hello" in m["text"] for m in msgs)
+        assert isinstance(p.waiting(), set)
+        assert pid in srv.TASK_PROVIDERS
+    finally:
+        for c in (srv.CODEX, srv.OPENCODE):
+            if c is not None and pid != "claude":
+                c.close()
+    with pytest.raises(ValueError):
+        srv.task_messages(root, "nope", cwd, sid)
+
+
+def test_claude_launch_and_resume_go_through_claude_argv(monkeypatch):
+    monkeypatch.setattr(srv, "find_claude", lambda: "/fake/claude")
+    monkeypatch.setattr(srv, "ember_prompt_args", lambda: [])
+    new = srv.claude_argv(None, "hi", {})
+    assert new[0] == "/fake/claude" and new[1] == "--session-id" and new[-1] == "hi"
+    assert srv.claude_argv("abc", "ignored", {})[:3] == ["/fake/claude", "--resume", "abc"]
+
+
+def test_a_task_can_work_in_its_own_worktree(tasks_home):
+    repo = tasks_home / "wt-repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("one\n")
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    run("init", "-q"); run("add", "-A"); run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    t = srv.task_put({"cwd": str(repo), "brief": "edit a", "worktree": True})
+    wt = Path(t["worktree"])
+    assert wt.is_dir() and (wt / "a.txt").read_text() == "one\n" and t["cwd"] == str(repo.resolve())
+    (wt / "a.txt").write_text("two\n")                               # the agent works here
+    assert (repo / "a.txt").read_text() == "one\n"                   # the folder itself is untouched
+    assert [f["path"] for f in srv.git_diff(str(wt))["files"]] == ["a.txt"]
+    assert "a.txt (+1 −1)" in srv.handoff_draft(None, t["id"], "codex")["text"]
+    plain = tasks_home / "wt-plain"
+    plain.mkdir()
+    with pytest.raises(ValueError, match="Git repository"):
+        srv.task_put({"cwd": str(plain), "brief": "x", "worktree": True})
+
+
+def test_untrusted_task_ids_and_link_roots_are_refused(tasks_home, tmp_path):
+    assert srv.folder_diff("../../etc", str(tasks_home)) == {"git": False, "files": []}
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "x"})
+    with pytest.raises(ValueError):                                  # outside $HOME
+        srv.task_put({"id": t["id"], "link": {"provider": "claude", "id": "s1", "root": "/etc"}})
+    with pytest.raises(ValueError, match="profile"):                 # under $HOME but not a profile
+        srv.task_put({"id": t["id"], "link": {"provider": "claude", "id": "s1", "root": str(tasks_home)}})
+
+
+def test_a_link_in_review_never_redirects_a_write(figure, tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me")
+    rv = figure.parent / ".review"
+    rv.mkdir()
+    (rv / "fig.png.reviewed.png").symlink_to(outside)               # planted by a repo or an agent
+    with pytest.raises(ValueError, match="link"):
+        srv.review_write(str(figure), [{"type": "point", "x": .5, "y": .5, "text": "t"}], 0)
+    assert outside.read_text() == "keep me"
+    (rv / "fig.png.reviewed.png").unlink()
+    rv.rmdir()
+    (figure.parent / ".review").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="link"):
+        srv.review_read(str(figure))
+
+
+def test_a_task_figures_start_version_lives_in_embers_folder(tasks_home):
+    (tasks_home / "fig.png").write_bytes(b"\x89PNG v1")
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "fig"})
+    (tasks_home / "fig.png").write_bytes(b"\x89PNG v2")
+    before = Path(srv.review_read(str(tasks_home / "fig.png"), t["id"])["before"])
+    assert srv.BASES_DIR in before.parents and before.read_bytes() == b"\x89PNG v1"
+    assert not (tasks_home / ".review").exists()                     # a GET wrote nothing in the project
+
+
+def test_the_walk_cap_never_hides_an_edit(tasks_home, monkeypatch):
+    for i in range(5):
+        (tasks_home / f"f{i}.txt").write_text(f"{i}\n")
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "x"})
+    monkeypatch.setattr(srv, "SNAP_MAX_FILES", 2)                    # later walks see fewer files
+    (tasks_home / "f4.txt").write_text("edited\n")
+    by = {f["path"]: f for f in srv.folder_diff(t["id"], str(tasks_home))["files"]}
+    assert "f4.txt" in by and by["f4.txt"]["status"] != "deleted"
+
+
+def test_creating_a_worktree_runs_no_repository_hook(tasks_home):
+    repo = tasks_home / "hooked"
+    repo.mkdir()
+    (repo / "a.txt").write_text("a\n")
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    run("init", "-q"); run("add", "-A"); run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    marker = tasks_home / "hook-ran"
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o755)
+    srv.task_put({"cwd": str(repo), "brief": "x", "worktree": True})
+    assert not marker.exists()
+
+
+def test_a_plain_folder_diff_never_reads_through_a_link_or_a_huge_file(tasks_home, tmp_path):
+    (tasks_home / "a.txt").write_text("a\n")
+    (tasks_home / "b.txt").write_text("b\n")
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "x"})
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP SECRET\n")
+    (tasks_home / "a.txt").unlink()
+    (tasks_home / "a.txt").symlink_to(secret)                        # swapped for a link by an agent
+    (tasks_home / "b.txt").write_text("x" * (srv.UNTRACKED_MAX_BYTES + 10))
+    d = srv.folder_diff(t["id"], str(tasks_home))
+    text = json.dumps(d)
+    assert "TOP SECRET" not in text and len(text) < 100_000
+
+
+def test_a_worktree_task_hands_over_from_where_it_works(tasks_home, tmp_path):
+    repo = tasks_home / "hw-repo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".claude" / "plan.md").write_text("- [ ] one\n- [ ] two\n")
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    run("init", "-q"); run("add", "-A"); run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    t = srv.task_put({"cwd": str(repo), "brief": "two things", "worktree": True})
+    wt = Path(t["worktree"])
+    (wt / ".claude" / "plan.md").write_text("- [x] one\n- [ ] two\n")   # ticked in the worktree
+    root = tmp_path / "claude-root"
+    write_session(root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(wt)) / "w1.jsonl",
+                  [{**rec_user("go"), "cwd": str(wt)}, rec_assistant([{"type": "text", "text": "did one"}], rid="r1")])
+    (root / "projects").mkdir(exist_ok=True)
+    srv.task_put({"id": t["id"], "link": {"provider": "claude", "id": "w1", "root": str(root)}})
+    txt = srv.handoff_draft(root, t["id"], "codex")["text"]
+    assert "did one" in txt and "- [x] one" in txt
+    assert srv.tasks_view()[0]["plan_progress"]["done"] == 1
+
+
+def test_odd_review_files_and_task_entries_never_break_tasks(tasks_home):
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "x"})
+    (tasks_home / ".review").mkdir()
+    (tasks_home / ".review" / "a.png.json").write_text('{"comments": ["x", {"status": "open", "x": "?"}]}')
+    (tasks_home / ".review" / "b.png.json").write_text("[]")
+    assert "Handoff to" in srv.handoff_draft(None, t["id"], "codex")["text"]
+    data = json.loads(srv.TASKS_FILE.read_text())
+    data["tasks"].append({"id": "nocwd"})                             # an entry without a folder
+    srv.TASKS_FILE.write_text(json.dumps(data))
+    assert [x["id"] for x in srv.tasks_view()] == [t["id"]]
+
+
+def test_a_corrupt_tasks_file_is_kept_aside_before_it_is_replaced(tasks_home):
+    srv.TASKS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    srv.TASKS_FILE.write_text("{not json")
+    srv.task_put({"cwd": str(tasks_home), "brief": "after"})
+    kept = list(srv.TASKS_FILE.parent.glob("tasks.json.corrupt-*"))
+    assert len(kept) == 1 and kept[0].read_text() == "{not json"
+
+
+def test_a_plain_folder_diff_never_reads_through_a_linked_folder(tasks_home, tmp_path):
+    (tasks_home / "sub").mkdir()
+    (tasks_home / "sub" / "f.txt").write_text("mine\n")
+    t = srv.task_put({"cwd": str(tasks_home), "brief": "x"})
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "f.txt").write_text("TOP SECRET\n")
+    shutil.rmtree(tasks_home / "sub")
+    (tasks_home / "sub").symlink_to(outside, target_is_directory=True)   # the folder became a link
+    assert "TOP SECRET" not in json.dumps(srv.folder_diff(t["id"], str(tasks_home)))
+
+
+# ---------------------------------------------------------------- every agent from All panes
+def test_local_models_are_named_runtime_slash_id_split_once():
+    assert srv.split_local_model("lmstudio/google/gemma-4-12b") == ("lmstudio", "google/gemma-4-12b")
+    assert srv.split_local_model("ollama/qwen2.5:0.5b") == ("ollama", "qwen2.5:0.5b")
+    assert srv.split_local_model("gpt-x") == (None, "gpt-x")
+    assert srv.split_local_model("openai/gpt-x") == (None, "openai/gpt-x")     # not a runtime: as given
+    assert srv.split_local_model("") == (None, None) and srv.split_local_model("ollama/") == (None, "ollama/")
+
+
+def test_codex_terminal_takes_the_model_and_embers_instructions(monkeypatch, tmp_path):
+    """+ codex: Codex's own UI with the chosen model (a local one through --oss),
+    Ember's note and the Viz folder as -c overrides, a prompt never read as a flag."""
+    seen = {}
+
+    class FakeTerm:
+        def __init__(self, argv, cwd, **kw):
+            seen["argv"], seen["cwd"] = argv, cwd
+            self.id, self.alive = "t", True
+    monkeypatch.setattr(srv, "PosixTerm", FakeTerm)
+    monkeypatch.setattr(srv, "WindowsTerm", FakeTerm)
+    monkeypatch.setattr(srv, "HAS_TERMINAL", True)
+    monkeypatch.setattr(srv, "codex_bin", lambda: "/bin/codex")
+    monkeypatch.setattr(srv, "codex_instructions", lambda c: ('say "hi"\nthen go', {
+        "sandbox_workspace_write": {"writable_roots": ["/mine", "/viz"]}}))
+    srv.TERMS.clear()
+    try:
+        t = srv.start_term("codex", str(tmp_path), prompt="-x fix", opts={"model": "lmstudio/google/gemma-4-12b"})
+        a = seen["argv"]
+        assert a[0] == "/bin/codex" and a[-1] == " -x fix" and t.kind == "codex"
+        assert a[a.index("--local-provider") + 1] == "lmstudio" and "--oss" in a
+        assert a[a.index("-m") + 1] == "google/gemma-4-12b"
+        assert 'developer_instructions="say \\"hi\\"\\nthen go"' in a              # one TOML string
+        assert 'sandbox_workspace_write.writable_roots=["/mine", "/viz"]' in a
+        srv.start_term("codex", str(tmp_path), opts={"model": "gpt-x"})
+        assert "--oss" not in seen["argv"] and seen["argv"][seen["argv"].index("-m") + 1] == "gpt-x"
+        srv.start_term("codex", str(tmp_path), opts={"model": "x; rm -rf ~"})
+        assert "-m" not in seen["argv"]                                          # a bad name is dropped
+        assert "-c" not in srv.codex_argv(r"C:\npm\codex.cmd", "hi")            # no quoted overrides through cmd.exe
+        monkeypatch.setattr(srv, "codex_bin", lambda: None)
+        with pytest.raises(FileNotFoundError, match="CODEX_BIN"):
+            srv.start_term("codex", str(tmp_path))
+        with pytest.raises(ValueError, match="unknown terminal kind"):
+            srv.start_term("nope", str(tmp_path))                                # never Claude by default
+    finally:
+        srv.TERMS.clear()
+
+
+def test_codex_instructions_extend_the_persons_own(monkeypatch):
+    """Ember's note goes after the person's developer_instructions and the Viz
+    folder after their writable roots: added, never replacing."""
+    monkeypatch.setattr(srv, "local_agent_note", lambda: "")
+    for own, dev0, roots in ((True, "Answer in French.", ["/mine"]), (False, None, [])):
+        monkeypatch.setattr(srv, "_codex_inst", {"t": 0, "v": (None, None)})
+        c = srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]
+                                       + (["--own-config"] if own else []))
+        try:
+            dev, cfg = srv.codex_instructions(c)
+        finally:
+            c.close()
+        assert (dev.split("\n\n")[0] == dev0) if dev0 else dev.startswith("This session runs inside Ember")
+        assert str(srv.VIZ_DIR) in dev and "$CLAUDE_DEVTOOLS_VIZ_DIR" not in dev
+        assert cfg == {"sandbox_workspace_write": {"writable_roots": roots + [str(srv.VIZ_DIR)]}}
+
+
+def test_agent_note_names_the_viz_folder_and_leaves_out_the_local_hint_for_opencode(monkeypatch):
+    monkeypatch.setattr(srv, "local_agent_note", lambda: "LOCAL HINT")
+    assert str(srv.VIZ_DIR) in srv.agent_note() and srv.agent_note().endswith("LOCAL HINT")
+    assert "LOCAL HINT" not in srv.agent_note(local=False)
+    assert "Claude Code (CLAUDE_DEVTOOLS_UI" not in srv.agent_note()
+
+
+def test_codex_start_endpoint_uses_the_chosen_model(tasks_home, http_server, monkeypatch):
+    monkeypatch.setattr(srv, "CODEX", srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]))
+    monkeypatch.setattr(srv, "_codex_inst", {"t": 0, "v": (None, None)})
+    monkeypatch.setattr(srv, "local_agent_note", lambda: "")
+    try:
+        tok = {"X-Devtools-Token": "a" * 48, "Content-Type": "application/json"}
+        t = srv.task_put({"cwd": str(tasks_home), "brief": "hi"})
+        code, body = fetch(http_server + "/api/codex/start", "POST", tok, json.dumps(
+            {"cwd": str(tasks_home), "text": "hi", "task": t["id"], "model": "ollama/qwen2.5:0.5b"}).encode())
+        assert code == 200, body
+        r = json.loads(body)
+        th = srv.CODEX.read(r["thread"]["id"], turns=False)["thread"]
+        assert (th["modelProvider"], th["model"]) == ("ollama", "qwen2.5:0.5b")
+        assert str(srv.VIZ_DIR) in th["ember"]["developerInstructions"]
+        assert r["task"]["sessions"][0]["model"] == "ollama/qwen2.5:0.5b"          # shown on the task
+        code, body = fetch(http_server + "/api/codex/start", "POST", tok, json.dumps(
+            {"cwd": str(tasks_home), "text": "hi", "model": "a b"}).encode())
+        assert code == 409, body
+        code, body = fetch(http_server + "/api/codex/models", headers=tok)
+        assert code == 200 and json.loads(body)["models"] == [{"id": "gpt-x", "label": "GPT-X", "default": True}]
+    finally:
+        srv.CODEX.close()
+
+
+def test_opencode_gets_local_models_without_touching_the_persons_config(monkeypatch, tmp_path):
+    """Ember's `opencode serve` learns each downloaded model through
+    OPENCODE_CONFIG_CONTENT; a provider the person configured keeps its address."""
+    monkeypatch.setattr(srv, "local_models_cached", lambda max_age=30: [
+        {"runtime": "lmstudio", "id": "google/gemma-4-12b"}, {"runtime": "ollama", "id": "qwen2.5:0.5b"}])
+    cfg = tmp_path / "opencode"
+    cfg.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    c = json.loads(srv.opencode_local_env()["OPENCODE_CONFIG_CONTENT"])["provider"]
+    assert c["lmstudio"]["options"]["baseURL"] == "http://127.0.0.1:1234/v1"
+    assert c["ollama"]["models"] == {"qwen2.5:0.5b": {"name": "qwen2.5:0.5b"}}
+    (cfg / "opencode.jsonc").write_text('{\n  // mine\n  "provider": {"ollama": {"options": {"baseURL": "http://box:11434/v1"}},},\n}\n')
+    assert srv.own_opencode_providers() == {"ollama"}
+    c = json.loads(srv.opencode_local_env()["OPENCODE_CONFIG_CONTENT"])["provider"]
+    assert c["ollama"] == {"models": {"qwen2.5:0.5b": {"name": "qwen2.5:0.5b"}}}      # their address stays
+    assert "npm" in c["lmstudio"]
+    assert not (cfg / "opencode.json").exists()                                     # never written
+    monkeypatch.setattr(srv, "local_models_cached", lambda max_age=30: [])
+    assert srv.opencode_local_env() == {}
+
+
+def test_opencode_models_endpoint_shows_only_downloaded_local_models(tasks_home, http_server, monkeypatch):
+    monkeypatch.setattr(srv, "OPENCODE", srv.opencode_client.Server(
+        binary=[sys.executable, str(HERE / "fake_opencode.py")]))
+    monkeypatch.setattr(srv, "local_models_cached", lambda max_age=30: [{"runtime": "ollama", "id": "qwen2.5:0.5b"}])
+    monkeypatch.setattr(srv, "own_opencode_providers", lambda: set())
+    srv.OPENCODE.extra_env = srv.opencode_local_env
+    try:
+        tok = {"X-Devtools-Token": "a" * 48}
+        code, body = fetch(http_server + "/api/opencode/models?cwd=" + urllib.parse.quote(str(tasks_home)), headers=tok)
+        assert code == 200, body
+        ids = [m["id"] for m in json.loads(body)["models"]]
+        # qwen-fake is in the runtime's catalog but not downloaded here: left out
+        assert "ollama/qwen2.5:0.5b" in ids and "ollama/qwen-fake" not in ids and "opencode/big-pickle" in ids
+    finally:
+        srv.OPENCODE.close()
+
+
+# ---------------------------------------------------------------- dropped files
+
+def test_save_upload_copies_into_attachments_safely(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    proj = home / "proj"
+    proj.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    b64 = base64.b64encode(b"hello").decode()
+    p = Path(srv.save_upload(str(proj), "a.txt", b64)["path"])
+    assert p == proj / ".ember-attachments" / "a.txt" and p.read_bytes() == b"hello"
+    # never overwrites; a path in the name stays inside the attachments folder
+    assert Path(srv.save_upload(str(proj), "a.txt", b64)["path"]).name == "a-1.txt"
+    assert Path(srv.save_upload(str(proj), "../../evil.txt", b64)["path"]).parent == proj / ".ember-attachments"
+    assert p.read_bytes() == b"hello"
+    # git status stays clean, and the line is written once
+    assert (proj / ".git" / "info" / "exclude").read_text().count(".ember-attachments/") == 1
+    if os.name != "nt":                                         # Windows: links need a privilege
+        # a link planted in the attachments folder is never followed
+        (proj / ".ember-attachments" / "c.txt").symlink_to(tmp_path / "victim.txt")
+        assert Path(srv.save_upload(str(proj), "c.txt", b64)["path"]).name == "c-1.txt"
+        assert not (tmp_path / "victim.txt").exists()
+    for bad in [(str(tmp_path / "outside"), "a.txt", b64),     # outside home
+                (str(proj), "id_rsa", b64),                    # looks like a secret
+                (str(proj), ".env", b64),                      # a dotfile secret, before its dot goes
+                (str(proj), "b.txt", "not base64!"),
+                (str(proj), "b.txt", ["not", "text"])]:
+        (tmp_path / "outside").mkdir(exist_ok=True)
+        with pytest.raises(ValueError):
+            srv.save_upload(*bad)
+
+
+def test_upload_route_refuses_oversize_before_reading(http_server):
+    code, body = fetch(http_server + "/api/upload", method="POST",
+                       headers={"X-Devtools-Token": "a" * 48, "Content-Type": "application/json",
+                                "Content-Length": str(srv.UPLOAD_MAX * 2)}, body=b"{}")
+    assert code == 413, body
+
+
+# ---------------------------------------------------------------- subscriptions (z.ai estimate)
+
+def _utc8(y, m, d, h):
+    return srv.datetime(y, m, d, h, tzinfo=srv.UTC8).timestamp()
+
+
+def test_zai_credits_by_model_and_peak_hours():
+    peak, off, sat = _utc8(2026, 11, 25, 15), _utc8(2026, 11, 25, 9), _utc8(2026, 11, 28, 15)
+    full = 4.6 + 1.1 + 16
+    assert srv.zai_credits("glm-5.4", 10000, 10000, 10000, peak) == pytest.approx(full)
+    assert srv.zai_credits("GLM-5.4", 10000, 10000, 10000, off) == pytest.approx(full / 2)
+    assert srv.zai_credits("glm-5.4", 10000, 10000, 10000, sat) == pytest.approx(full / 2)   # weekend: off-peak
+    assert srv.zai_credits("glm-5.3", 10000, 0, 10000, peak) == pytest.approx(6.9 + 24)
+    assert srv.zai_credits("glm-5.3-flash", 10000, 10000, 10000, peak) == pytest.approx(1.15 + 0.28 + 4)
+    assert srv.zai_credits("glm-9", 1, 1, 1, peak) is None
+
+
+def test_zai_windows_and_plan():
+    now = _utc8(2026, 11, 25, 16)
+    msgs = [(now - 3600, "glm-5.4", 10000, 0, 0),           # 15:00: peak
+            (now - 6 * 3600, "glm-5.4", 10000, 0, 0),       # 10:00: off-peak, out of the 5 hours
+            (now - 8 * 86400, "glm-5.4", 10000, 0, 0),      # out of the week
+            (now - 60, "glm-x", 10000, 0, 0)]               # no published rate
+    w, unpriced = srv.zai_windows(msgs, now, "lite")
+    assert [x["used"] for x in w] == [4.6, 6.9] and unpriced == 1
+    assert w[0]["used_pct"] == pytest.approx(4.6 / 2000 * 100, abs=0.1) and w[0]["resets_at"] == now - 3600 + 5 * 3600
+    assert w[1]["resets_at"] is None
+    assert srv.zai_windows(msgs, now, None)[0][0]["used_pct"] is None        # no plan, no %
+
+
+def test_zai_messages_reads_only_finished_zai_answers(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert srv.zai_messages(0) is None                                         # no store
+    db = tmp_path / "opencode" / "opencode.db"
+    db.parent.mkdir()
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE message (id text, session_id text, time_created integer, time_updated integer, data text)")
+    rows = [{"role": "assistant", "providerID": "zai-coding-plan", "modelID": "glm-5.4", "time": {"completed": 2000},
+             "tokens": {"input": 5, "output": 6, "reasoning": 1, "cache": {"read": 7}}},
+            {"role": "assistant", "providerID": "zai-coding-plan", "modelID": "glm-5.4", "time": {}},     # running
+            {"role": "assistant", "providerID": "anthropic", "modelID": "x", "time": {"completed": 2000}},
+            {"role": "user", "providerID": "zai-coding-plan", "time": {"completed": 2000}}]
+    for i, d in enumerate(rows):
+        con.execute("INSERT INTO message VALUES (?, 's', 1000, 1000, ?)", (str(i), json.dumps(d)))
+    con.commit()
+    con.close()
+    assert srv.zai_messages(0) == [(2.0, "glm-5.4", 5, 7, 7)]
+
+
+def test_subscriptions_isolate_a_failing_source_and_cache(monkeypatch):
+    calls = []
+
+    def ok():
+        calls.append(1)
+        return {"plan": None, "source": "official", "windows": []}
+
+    def boom():
+        raise RuntimeError("x")
+    monkeypatch.setattr(srv, "SUB_SOURCES", [("a", "A", ok), ("b", "B", boom)])
+    monkeypatch.setattr(srv, "_subs_cache", {})
+    r = srv.subscriptions()
+    srv.subscriptions()
+    assert [x["id"] for x in r] == ["a", "b"] and r[1]["reason"].startswith("could not read") and calls == [1]
+
+
+def test_save_upload_excludes_the_folder_in_a_git_worktree(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    repo = home / "repo"
+    repo.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    for a in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"],
+              ["worktree", "add", "-q", str(repo / "wt")]):
+        subprocess.run(["git", *a], cwd=repo, check=True)
+    srv.save_upload(str(repo / "wt"), "a.txt", base64.b64encode(b"x").decode())
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=repo / "wt", capture_output=True, text=True).stdout
+    assert ".ember-attachments" not in status
+
+
+def test_a_finished_runs_live_record_leaves_the_details_to_its_reply():
+    r = {"status": "done", "steps": [{"kind": "Bash", "text": "Bash: ls", "detail": "$ ls\na"}]}
+    assert srv.run_public(r)["steps"] == [{"kind": "Bash", "text": "Bash: ls"}]
+    r["status"] = "running"
+    assert srv.run_public(r)["steps"][0]["detail"] == "$ ls\na"

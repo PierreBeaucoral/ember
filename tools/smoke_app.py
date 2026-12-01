@@ -65,6 +65,7 @@ def window(target):
     if os.name == "nt":
         mark_downloaded(Path(target).resolve().parent)
         runtime = next(Path(target).resolve().parent.rglob("Python.Runtime.dll"), None)
+    env["EMBER_SELFTEST"] = "pdf"           # the window draws a PDF with pdf.js and reports
     p = subprocess.Popen([str(Path(target).resolve())], env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -83,6 +84,10 @@ def window(target):
             print(f"could not stop the server: {e!r}")
     print(out[-3000:])
     assert alive and "no web view" not in out, "the window did not stay up"
+    rep = next(home.rglob("claude-devtools/selftest.json"), None)
+    got = json.loads(rep.read_text()) if rep else {}
+    print("pdf self-test:", got)
+    assert got.get("pdf") == "ok", "pdf.js did not draw a page in the native window"
     if runtime is not None:
         # the window must open with the mark still there, as in a read-only install
         assert os.path.exists(str(runtime) + ":Zone.Identifier"), \

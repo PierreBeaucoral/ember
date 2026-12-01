@@ -8,6 +8,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.9", "3.13"]
+        exclude:                         # Ubuntu 26.04 (ubuntu-latest) has no Python 3.9 build
+          - {os: ubuntu-latest, python: "3.9"}
+        include:
+          - {os: ubuntu-24.04, python: "3.9"}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -16,7 +20,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: "20"}
       - run: python -m pip install pytest
-      - run: python -m pytest -q tests/test_server.py
+      - env: {PYTHONIOENCODING: utf-8}      # stdio only: a Windows console codec must not eat the report
+        run: >-
+          python -m pytest -q tests/test_server.py tests/test_codex.py tests/test_opencode.py tests/test_task_links.py
+          tests/test_design_api.py tests/test_runs.py tests/test_desk_docket.py tests/test_local_models.py
+          tests/test_task_roles.py tests/test_task_subagents.py tests/test_project_graph.py tests/test_graph_route.py
+          tests/test_ember_mcp.py tests/test_claude_client.py
       - run: node tests/test_frontend.js
       - if: runner.os == 'Windows'
         timeout-minutes: 3
@@ -38,3 +47,15 @@ jobs:
           $r = Invoke-WebRequest -UseBasicParsing $url
           if ($r.StatusCode -ne 200) { exit 1 }
           Stop-Process -Name python -ErrorAction SilentlyContinue
+  # the real page against a real server in a throwaway home, with a fake
+  # claude: review saves, Home refreshes, plan ticks (tests/test_browser.py)
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -r tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: python -m pytest -q tests/test_browser*.py      # every browser file, the design screens included
+        env: {EMBER_BROWSERS: "chromium,webkit"}

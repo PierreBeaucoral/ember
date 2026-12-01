@@ -67,7 +67,7 @@ echo "</plist>" >> "$APP/Contents/Info.plist"
 if [ "$DEV" = 0 ]; then
   echo "Copying the dashboard into the app…"
   RES="$APP/Contents/Resources"
-  cp "$REPO/server.py" "$REPO/winconpty.py" "$REPO/index.html" "$REPO/addons.json" "$RES/"
+  cp "$REPO/server.py" "$REPO/winconpty.py" "$REPO/codex_client.py" "$REPO/opencode_client.py" "$REPO/claude_client.py" "$REPO/ember_mcp.py" "$REPO/project_graph.py" "$REPO/index.html" "$REPO/addons.json" "$RES/"
   cp -R "$REPO/vendor" "$RES/vendor"
   mkdir -p "$RES/docs/assets" && cp "$REPO/docs/assets/layout.svg" "$RES/docs/assets/"
   mkdir -p "$RES/tools"

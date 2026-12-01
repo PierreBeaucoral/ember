@@ -87,6 +87,15 @@ report("shQuote leaves plain paths alone", shQuote("/a/b-c_d.txt") === "/a/b-c_d
 report("shQuote quotes spaces, $ and quotes for POSIX", shQuote("/a/My $HOME/it's") === "'/a/My $HOME/it'\\''s'", shQuote("/a/My $HOME/it's"));
 report("shQuote double-quotes Windows paths", shQuote("C:\\My Docs\\f.txt") === '"C:\\My Docs\\f.txt"', shQuote("C:\\My Docs\\f.txt"));
 
+// fenced code is coloured by language, escaped piece by piece; unnamed languages stay plain
+check("syntax: python comment, string, number, keyword", "```py\nif x == 'a#b': y = 2  # note <b>\n```",
+  o => o.includes('<span class="sx-k">if</span>') && o.includes('<span class="sx-s">&#39;a#b&#39;</span>') ||
+       o.includes('<span class="sx-s">\'a#b\'</span>'));
+check("syntax: comment escaped and coloured", "```python\nx = 1  # a <b>\n```",
+  o => o.includes('<span class="sx-n">1</span>') && o.includes('sx-c') && !o.includes("<b>"));
+check("syntax: no language, no colour", "```\nif x: 1\n```", o => !o.includes("sx-"));
+check("syntax: js template string", "```js\nconst s = `a ${b}`\n```", o => o.includes('<span class="sx-k">const</span>') && o.includes("sx-s"));
+
 // must NOT render — transcripts are full of these
 check("price range", "costs $5 to $10 per unit", noMath);
 check("env vars", "export $PATH and $HOME are set", noMath);
@@ -146,23 +155,23 @@ check("a horizontal rule is not a separator", "text\n---\nmore", o => !o.include
 
 /* ---------------- session titles ---------------- */
 
-eq0("slash-command wrapper becomes the command",
+eq("slash-command wrapper becomes the command",
     cleanTitle("<command-message>graphify</command-message> <command-name>/graphify</command-name> <command-args>--update src</command-args>"),
     "/graphify --update src");
-eq0("truncated wrapper (no closing tag) still cleans",
+eq("truncated wrapper (no closing tag) still cleans",
     cleanTitle("<command-message>improve</command-message>\n<command-name>/improve</command-name>\n<command-args>look at the hooks and"),
     "/improve look at the hooks and");
-eq0("message-only wrapper gets a slash",
+eq("message-only wrapper gets a slash",
     cleanTitle("<command-message>review</command-message>"), "/review");
-eq0("other hyphenated tags are stripped",
+eq("other hyphenated tags are stripped",
     cleanTitle("<system-reminder>x</system-reminder> fix the chart"), "x fix the chart");
-eq0("a pasted block's wrapper tag goes", cleanTitle('<pasted_content id="60bf"> # Plan'), "# Plan");
-eq0("ordinary titles are untouched, even with <b>", cleanTitle("fix <b> in the  table"), "fix <b> in the table");
-eq0("empty title stays empty", cleanTitle(undefined), "");
+eq("a pasted block's wrapper tag goes", cleanTitle('<pasted_content id="60bf"> # Plan'), "# Plan");
+eq("ordinary titles are untouched, even with <b>", cleanTitle("fix <b> in the  table"), "fix <b> in the table");
+eq("empty title stays empty", cleanTitle(undefined), "");
 report("cleaned title is still escaped where it lands",
        esc(cleanTitle('<command-name>/x"><img src=x onerror=1></command-name>')).indexOf("<img") < 0);
 
-function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); }
+function eq(name, got, want) { report(name, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); }
 
 /* ---------------- theme contrast (WCAG 2.x) ---------------- */
 // text tokens must clear 4.5:1 on every surface they are drawn on; control
@@ -212,6 +221,29 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
     }
   }
   report("1.5 tints: selected rows and review lines keep text >= 4.5:1", !tbad.length, tbad.join("; "));
+  // conversation step chips (2026-11-27): kind colour on 10% of itself over --bg; teal and violet
+  // (kRead, kAgent) are theme keys and must read on every surface too
+  const kbad = [];
+  for (const [n, t] of Object.entries(THEMES)) {
+    for (const k of ["kRead", "kAgent"]) {
+      if (!t[k]) { kbad.push(`${n} has no ${k}`); continue; }
+      for (const s of ["bg", "panel", "panel2"]) if (ratio(t[k], t[s]) < 4.5) kbad.push(`${n} ${k}/${s} ${ratio(t[k], t[s]).toFixed(2)}`);
+    }
+    for (const k of ["kRead", "kAgent", "ok", "tool", "user", "err", "think"])
+      if (t[k] && ratio(t[k], mix(t.bg, t[k], 0.10)) < 4.5) kbad.push(`${n} ${k} chip ${ratio(t[k], mix(t.bg, t[k], 0.10)).toFixed(2)}`);
+  }
+  report("step-kind chips and teal/violet >= 4.5:1 in every theme", !kbad.length, kbad.join("; "));
+  // desk · p3, Tasks › Conversation: text on its new washes (your messages: --accent 18% over --panel;
+  // the needs-you card: --wait 9% over --panel) clears WCAG AA in every theme
+  const wbad = [];
+  for (const [n, t] of Object.entries(THEMES)) {
+    const you = mix(t.panel, t.accent, 0.18), ask = mix(t.panel, t.wait || t.tool, 0.09);
+    if (ratio(t.fg, you) < 4.5) wbad.push(`${n} fg/your-message wash ${ratio(t.fg, you).toFixed(2)}`);
+    if (ratio(t.fg, ask) < 4.5) wbad.push(`${n} fg/needs-you card ${ratio(t.fg, ask).toFixed(2)}`);
+  }
+  report("the conversation's washes keep AA text contrast in every theme", !wbad.length, wbad.join("; "));
+  report("the washes in the stylesheet are the ones checked",
+         html.includes("color-mix(in srgb, var(--accent) 18%, var(--panel))") && html.includes("color-mix(in srgb, var(--wait) 9%, var(--panel))"));
   // dim line numbers on those tints fall to ~4.1:1 in three themes: the gutter must keep --panel
   report("review gutter keeps --panel under the line tints",
          /\.gdl \.ln \{[^}]*background:var\(--panel\)/.test(html));
@@ -224,18 +256,26 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
   const gap = Object.entries(THEMES).filter(([, t]) => Math.abs(okL(t.fg) - okL(t.dim)) < 0.12)
     .map(([n, t]) => `${n} ${(Math.abs(okL(t.fg) - okL(t.dim)) * 100).toFixed(0)}`);
   report("--fg and --dim stay >= 12 OKLab L apart (hierarchy)", !gap.length, gap.join("; "));
+  // sizes and radii come from the tokens; the exceptions are SVG text (drawing
+  // units), the Export page title, and the 1px corner of the error diamond
+  const rawSize = (html.match(/font-size:\s*\d+(\.\d+)?px|font:\s*(\d{3}\s+)?\d+(\.\d+)?px/g) || [])
+    .filter(x => !/^font-size:(9|22)px$/.test(x));
+  report("font sizes use the --fs-* tokens", !rawSize.length, rawSize.join(", "));
+  const rawRad = (html.match(/border-radius:\s*[^;}"'`]*\d+px/g) || [])
+    .filter(x => !/^border-radius:1px$/.test(x));
+  report("radii use the --r-* tokens", !rawRad.length, rawRad.join(", "));
   report("every theme passes WCAG AA contrast (" + Object.keys(THEMES).length + " themes)", !bad.length, bad.join("; "));
-  // the stylesheet defaults are Ember Dark: keep them in step with the table
-  const gd = THEMES["Ember Dark"], root = slice(":root {", "color-scheme: dark;");
+  // the stylesheet defaults are the default theme (Natural History): keep them in step with the table
+  const gd = THEMES["Natural History"], root = slice(":root {", "color-scheme: dark;");
   const drift = ["bg", "panel", "panel2", "border", "fg", "dim", "accent", "user", "think", "tool",
                  "ok", "err", "termbg", "bar", "addfg", "delfg"].filter(k => !root.includes(`--${k}: ${gd[k]};`))
     .concat(root.includes(`--border-strong: ${gd.borderStrong};`) ? [] : ["border-strong"])
     .concat(root.includes(`--on-err: ${gd.onErr};`) ? [] : ["on-err"]);
-  report(":root defaults match the Ember Dark theme", !drift.length, drift.join(", "));
+  report(":root defaults match the Natural History theme", !drift.length, drift.join(", "));
 }
 
 /* Colours come from the theme tokens: a raw #hex is allowed only in the
-   :root defaults (Ember Dark, kept in step above) and the theme tables. */
+   :root defaults (Natural History, kept in step above) and the theme tables. */
 {
   const rest = html.replace(slice(":root {", "color-scheme: dark;"), "")
                    .replace(slice("const LIGHT_ANSI = {", "const DEFAULT_THEME"), "");
@@ -243,14 +283,39 @@ function eq0(name, got, want) { report(name, got === want, `got ${JSON.stringify
   report("no hard-coded colours outside the theme tables", !hits.length, hits.join(", "));
 }
 
+/* The stylesheet styles each selector once per context. The 2026-11-27 merge folded 59 later
+   copies into their first rule; 87 remain where folding could change which rule wins (an equal-
+   specificity rule in between). The count may only go down. */
+{
+  const css = slice("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
+  const seen = new Map();
+  let dup = 0;
+  (function walk(s, ctx){
+    let i = 0;
+    while (i < s.length) {
+      const j = s.indexOf("{", i); if (j < 0) break;
+      const head = s.slice(i, j).trim().replace(/\s+/g, " ");
+      let d = 1, k = j + 1;
+      while (d && k < s.length) { if (s[k] === "{") d++; else if (s[k] === "}") d--; k++; }
+      if (/^@(media|container|supports)/.test(head)) walk(s.slice(j + 1, k - 1), ctx + head);
+      else if (!head.startsWith("@") && !/^(from|to|\d+%)/.test(head)) {
+        const key = ctx + "|" + head.replace(/^.*;/, "").trim();
+        if (seen.has(key)) dup++; else seen.set(key, 1);
+      }
+      i = k;
+    }
+  })(css.slice(css.indexOf(">") + 1), "");
+  report("duplicate CSS selectors do not grow (<= 66, now " + dup + ")", dup <= 66, dup + " later copies");
+}
+
 /* Rebranding must not replace an existing user's chosen theme. */
 {
   const getTheme = new Function("localStorage",
     slice("const THEMES = {", "/* Claude Code draws its diffs") + ";return themeName();");
-  report("new users get Ember Dark", getTheme({getItem: () => null}) === "Ember Dark");
-  report("unknown saved theme falls back to Ember Dark", getTheme({getItem: () => "missing"}) === "Ember Dark");
+  report("new users get Natural History", getTheme({getItem: () => null}) === "Natural History");
+  report("unknown saved theme falls back to Natural History", getTheme({getItem: () => "missing"}) === "Natural History");
   for (const name of ["GitHub Dark", "GitHub Light", "Solarized Dark", "Solarized Light",
-                      "Dracula", "Monokai", "Tomorrow Night", "Cobalt", "Ember Light"])
+                      "Dracula", "Monokai", "Tomorrow Night", "Cobalt", "Ember Dark", "Ember Light"])
     report("saved theme preserved: " + name, getTheme({getItem: () => name}) === name);
 }
 
@@ -282,9 +347,6 @@ const app = (0, eval)("(TM)=>{" +
 
 const mkTab = (id, cwd) => TM.terms.set(id,
   { id, cwd, fsPath: cwd, container: { style: {} }, term: { focus() {} } });
-
-const eq = (name, got, want) =>
-  report(name, got === want, `got ${got}, want ${want}`);
 
 const A = "/Users/x/proj-a", B = "/Users/x/proj-b";
 mkTab("a", A); mkTab("b", B);
@@ -341,21 +403,10 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("rank: caps the list", rankItems(Array.from({length: 80}, (_, i) => ({label: "a" + i})), "a").length, 50);
 }
 
-/* ---------------- live-follow: tail splice ---------------- */
-{
-  const { spliceTail } = (0, eval)(slice("const spliceTail =", "const sessMtime =") + ";({spliceTail})");
-  const old = [{i: 0}, {i: 1}, {i: 2, result: null}, {i: 3}];
-  const r = {start: 2, entries: [{i: 2, result: "done"}, {i: 3}, {i: 4}]};
-  const next = spliceTail(old, r);
-  eq("tail splice keeps the head and appends", JSON.stringify(next.map(x => x.i)), "[0,1,2,3,4]");
-  eq("tail splice replaces the overlap", next[2].result, "done");
-  eq("tail splice does not mutate the old array", old.length, 4);
-}
-
 /* ---------------- turns, context attribution, cache timer ---------------- */
 {
   const T = (0, eval)(slice("/* ---------- turns ----", "/* ---------- end of the pure turn helpers") +
-    ";({isPrompt, groupTurns, turnOf, shortModel, turnInfo, turnSummary, contextIn, visibleContext, firstChange})");
+    ";({isPrompt, groupTurns, turnOf, shortModel, turnInfo, turnSummary, contextIn, visibleContext, patchLive})");
   const E = [
     {kind: "hook", ts: "2026-10-01T10:00:00Z", text: "x"},                                   // 0 preamble
     {kind: "user", ts: "2026-10-01T10:00:01Z", text: "do it", tok: 2},                       // 1 prompt
@@ -410,8 +461,35 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   const cut = {...s, entries: [...E.slice(0, 9), {kind: "compact", text: "x"}, ...E.slice(9)]};
   eq("only what follows the last compaction is visible",
      T.visibleContext(cut, T.groupTurns(cut.entries)).cats.map(c => c.cat).join(), "tools,text");
-  eq("firstChange: the overlap that differs", T.firstChange([{a: 1}, {a: 2}, {a: 3}], [{a: 1}, {a: 9}, {a: 3}, {a: 4}], 0), 1);
-  eq("firstChange: pure append", T.firstChange([{a: 1}], [{a: 1}, {a: 2}], 0), 1);
+  eq("groupTurns from an index regroups only the tail", JSON.stringify(T.groupTurns(E, 7).map(t => [t.start, t.end, t.prompt])),
+     "[[7,13,7]]");
+
+  // live patch: a late tool result redraws its own turn; an append extends the last turn or opens one
+  const P = {entries: [{kind: "user", text: "a"}, {kind: "tool", id: "t1", result: null}, {kind: "user", text: "b"}],
+             context_series: [{entry: 1, context: 5}], context: []};
+  let pt = T.groupTurns(P.entries);
+  const patch = {base: 3, series_base: 1, context_base: 0, totals: {requests: 2}, tool_counts: {Bash: 1},
+    updates: [{i: 1, id: "t1", e: {kind: "tool", id: "t1", result: "ok"}}],
+    entries: [{kind: "assistant", text: "done"}, {kind: "user", text: "c"}],
+    context_series: [{entry: 3, context: 9}], context: [{entry: 3, cat: "mentions", label: "x", tok: 1}]};
+  const got = T.patchLive(P, pt, patch);
+  eq("live patch: the late result lands on its row", P.entries[1].result, "ok");
+  eq("live patch: entries, points and context appended", [P.entries.length, P.context_series.length, P.context.length].join(), "5,2,1");
+  eq("live patch: turns regrouped from the last one", JSON.stringify(got.turns.map(t => [t.start, t.end])), "[[0,2],[2,4],[4,5]]");
+  eq("live patch: redraws the touched turns only", [...got.dirty].sort().join(), "0,1,2");
+  report("live patch: a base mismatch asks for a snapshot",
+         T.patchLive(P, got.turns, {...patch, updates: []}) === null
+         && T.patchLive(P, got.turns, {...patch, base: 5, series_base: 2, context_base: 1,
+                                       updates: [{i: 0, id: "t1", e: {}}], entries: []}) === null);
+
+  // a late result for a row the paged view holds only as a stub replaces the stub
+  const Q = {entries: [{kind: "user", stub: 1}, {kind: "tool", id: "t7", name: "Bash", stub: 1}, {kind: "user", text: "z"}],
+             context_series: [], context: []};
+  const q = T.patchLive(Q, T.groupTurns(Q.entries), {base: 3, series_base: 0, context_base: 0, totals: {}, tool_counts: {},
+    updates: [{i: 1, id: "t7", e: {kind: "tool", id: "t7", name: "Bash", result: "ok"}}], entries: [], context_series: [], context: []});
+  report("live patch: a late result fills a stub row", !!q && Q.entries[1].result === "ok" && !Q.entries[1].stub && q.dirty.has(0));
+  report("live patch: a stub with another id asks for a snapshot", T.patchLive(Q, q.turns, {base: 3, series_base: 0, context_base: 0,
+    updates: [{i: 0, id: "t7", e: {}}], entries: [], context_series: [], context: []}) === null);
 
   const { cacheState } = (0, eval)(slice("function cacheState(t, now){", "function tickCache(){") + ";({cacheState})");
   const t0 = Date.parse("2026-10-01T10:00:00Z");
@@ -572,19 +650,81 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("code span left alone", out.includes("<code>[[no-trailer]]</code>"), true);
 }
 
-/* ---------------- context chart: stacked + clickable ---------------- */
+/* ---------------- context chart: per-request limits, bounded points, one Tab stop ---------------- */
 {
-  const { renderChart } = (0, eval)(
-    "const document = {createElement: () => ({})}, fmtTok = String;" +
-    slice("function renderChart(series, onJump)", "/* ---------- memory ---------- */") + "\n({renderChart});");
+  const { renderChart, ctxLimits, chartBuckets } = (0, eval)(
+    "const el = () => { const q = {}; return {dataset: {}, setAttribute(){}, addEventListener(){}, classList: {add(){}, remove(){}}, style: {},"
+    + " getBoundingClientRect: () => ({left: 0, width: 100}),"
+    + " querySelector: s => q[s] = q[s] || el()}; };"
+    + "const document = {createElement: el, getElementById: () => null}, fmtTok = String, shortModel = String, announce = () => {};"
+    + "const esc = s => String(s).replace(/&/g, '&amp;').replace(/\"/g, '&quot;').replace(/</g, '&lt;');" +
+    slice("function ctxLimits(series){", "/* ---------- memory ---------- */") + "\n({renderChart, ctxLimits, chartBuckets});");
   const series = [{context: 100, cache_read: 60, cache_creation: 30, input: 10, output: 5, entry: 7},
                   {context: 50, cache_read: 50, cache_creation: 0, input: 0, output: 1, entry: 9, compaction: true}];
   let jumped = null;
   const w = renderChart(series, i => { jumped = i; });
-  eq("one bar group per request", (w.innerHTML.match(/class="cbar/g) || []).length, 2);
-  eq("zero-height segments skipped", (w.innerHTML.match(/<rect class="s-/g) || []).length, 4);
-  w.onclick({ target: { closest: () => ({ dataset: { i: "1" } }) }, preventDefault() {} });
+  const plot = w.querySelector(".cplot");
+  eq("one hit target per request below the cap", (w.innerHTML.match(/class="cbar/g) || []).length, 2);
+  eq("the chart is one Tab stop", (w.innerHTML.match(/tabindex=/g) || []).length, 1);
+  eq("one area, drawn once", (w.innerHTML.match(/class="carea"/g) || []).length, 1);
+  eq("a tick per compaction", (w.innerHTML.match(/class="ccomp"/g) || []).length, 1);
+  eq("an estimated limit says so", w.innerHTML.includes("≈200k limit (estimated from a default)"), true);
+  eq("text summary: peak, compactions, now", /Peak 100 of ≈200k \(0%\) at request 1 of 2 · 1 compaction, at request 2 · now 50/.test(w.innerHTML), true);
+  plot.onclick({ target: { closest: () => ({ dataset: { k: "1" } }) }, preventDefault() {} });
   eq("click jumps to the request's first timeline row", jumped, 9);
+  jumped = null;
+  plot.onkeydown({ key: "Home", preventDefault() {} });
+  plot.onkeydown({ key: "Enter", preventDefault() {} });
+  eq("Home then Enter jumps to the first point", jumped, 7);
+
+  // limits: per request, from its own model
+  const L = s => ctxLimits(s).map(l => l.lim + "/" + l.est);
+  eq("limit: 200k from the model name", L([{context: 150000, model: "m"}]).join(), "200000/the model name");
+  eq("limit: 1M past 200k, from the peak", L([{context: 250000, model: "m"}]).join(), "1000000/the peak");
+  eq("limit: 1M for a [1m] model", L([{context: 10, model: "claude-opus-5-5[1m]"}]).join(), "1000000/the model name");
+  eq("limit: reported size wins, not estimated", L([{context: 10, model: "m", context_window: 1000000}]).join(), "1000000/");
+  eq("limit: each model its own", L([{context: 150000, model: "a"}, {context: 250000, model: "b"}, {context: 100, model: "a"}]).join(),
+     "200000/the model name,1000000/the peak,200000/the model name");
+  eq("limit: <synthetic> and missing inherit the model before",
+     ctxLimits([{context: 1, model: "a"}, {context: 1, model: "<synthetic>"}, {context: 1}]).map(l => l.model).join(), "a,a,a");
+
+  // bucketing: the cap holds, peaks and compactions survive
+  const big = Array.from({length: 5000}, (_, i) => ({context: 1000 + (i * 7919) % 50000, model: i < 3000 ? "a" : "b"}));
+  big[1234].context = 900000;                                   // the global peak
+  for(const i of [100, 2001, 2002, 4999]) big[i].compaction = true;
+  const lims = ctxLimits(big), Bk = chartBuckets(big, lims, 400);
+  eq("buckets: at most the cap", Bk.length <= 400, true);
+  eq("buckets: cover every request once", Bk.every((b, j) => b.from === (j ? Bk[j - 1].to + 1 : 0)) && Bk[Bk.length - 1].to === 4999, true);
+  eq("buckets: the global peak is drawn", Bk.some(b => b.i === 1234), true);
+  eq("buckets: each one draws its own peak", Bk.every(b => big.slice(b.from, b.to + 1).every(p => p.context <= big[b.i].context)), true);
+  eq("buckets: every compaction starts one", Bk.filter(b => b.compaction).map(b => b.from).join(), "100,2001,2002,4999");
+  eq("buckets: a model change starts one", Bk.some(b => b.from === 3000), true);
+  eq("buckets: one per request under the cap", chartBuckets(series, ctxLimits(series)).length, 2);
+  const wb = renderChart(big, () => {});
+  eq("a long session draws at most 400 points", (wb.innerHTML.match(/class="cbar/g) || []).length <= 400, true);
+  eq("a bucket says how many requests it covers", /requests \d+–\d+ \(\d+ requests\), peak at/.test(wb.innerHTML), true);
+  eq("two models: a step limit line, both limits labelled", wb.innerHTML.includes("≈1M / ≈200k limit (estimated from the peak and the model name)"), true);
+  // the drawn area is --bar at full opacity, so the bar/bg contrast check above covers what is on screen
+  report("chart area: --bar fill, no opacity", /\.carea \{ fill:var\(--bar\); \}/.test(html)
+         && !/\.carea[^}]*opacity/.test(html));
+}
+
+/* ---------------- step rows: short Bash targets, one row per skill ---------------- */
+{
+  const { shortCmd, isSkillPair } = (0, eval)("const firstLine = t => String(t).split('\\n')[0];" +
+    slice("// the session's folder is noise", "function rowPreview(e, cwd){") + "\n({shortCmd, isSkillPair});");
+  const cwd = "/Users/ann/Documents/These CERDI/EDGAR";
+  eq("cd into the session folder is dropped", shortCmd('cd "/Users/ann/Documents/These CERDI/EDGAR" && Rscript a.R', cwd), "Rscript a.R");
+  eq("unquoted, trailing slash", shortCmd("cd /tmp/x/ && ls", "/tmp/x"), "ls");
+  eq("cd elsewhere stays, home shortened", shortCmd("cd /Users/ann/other && ls", cwd), "cd ~/other && ls");
+  eq("no cwd: home still shortened", shortCmd("cat /Users/ann/a.txt", null), "cat ~/a.txt");
+  const call = n => ({kind: "tool", name: "Skill", input: {skill: n}}), text = n => ({kind: "meta", sub: "skill", title: "Skill " + n});
+  const s = {entries: [call("hallmark"), text("hallmark"), {kind: "tool", name: "Bash"},
+                       call("plug:design"), text("design"), call("a"), call("b"), text("a"), text("b")]};
+  eq("Skill call + its loaded text pair", isSkillPair(s, 0), true);
+  eq("plugin-prefixed skill pairs with its short name", isSkillPair(s, 3), true);
+  eq("parallel calls: a call is not paired with another skill's text", isSkillPair(s, 6), false);
+  eq("no pair otherwise", isSkillPair(s, 1) || isSkillPair(s, 2), false);
 }
 
 /* ---------------- terminal input ordering ---------------- */
@@ -734,26 +874,28 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
                {kind: "meta", sub: "summary"}, {kind: "assistant"}, {kind: "compact"}];
     eq("a boundary and its summary count as one compaction", E.filter(NAV.compact).length, 3);
 
-    const { chatOptsLabel } = (0, eval)("(() => { const lsGet = () => null;" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsLabel}; })()");
+    // CHAT_OPTS lifted with lsGet answering `saved` (the stored new-chat options, a JSON string or null)
+    const chatOptsWith = saved => (0, eval)("(() => { const lsGet = () => " + JSON.stringify(saved) + ";"
+      + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsLabel, chatOptsFor}; })()");
+    const { chatOptsLabel } = chatOptsWith(null);
     eq("chat options label", chatOptsLabel({model: "sonnet", effort: "high", permission_mode: "plan", worktree: true}),
        "Sonnet · high effort · plan first · worktree");
     eq("no options, no label", chatOptsLabel({}), "");
 
-    const { chatOptsFor } = (0, eval)("(() => { const lsGet = () => JSON.stringify({model: 'opus', worktree: true});" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsFor}; })()");
+    const { chatOptsFor } = chatOptsWith(JSON.stringify({model: "opus", worktree: true}));
     eq("a new chat gets the worktree option", JSON.stringify(chatOptsFor({})), '{"model":"opus","worktree":true}');
     eq("a task Ember starts with a prompt never gets a worktree", JSON.stringify(chatOptsFor({prompt: "fix it"})), '{"model":"opus"}');
 
     const { canAllow } = (0, eval)(slice('// "1" answers Yes only on a permission prompt', "// mcp__playwright__browser_click") + ";({canAllow})");
-    const { chatOptsFor: cof2 } = (0, eval)("(() => { const lsGet = () => JSON.stringify({permission_mode: 'bypassPermissions', model: 'opus'});" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsFor}; })()");
+    const { chatOptsFor: cof2 } = chatOptsWith(JSON.stringify({permission_mode: "bypassPermissions", model: "opus"}));
     eq("a task Ember starts never bypasses permissions", JSON.stringify(cof2({prompt: "review"})), '{"model":"opus"}');
-    const { chatOptsFor: cof3 } = (0, eval)("(() => { const lsGet = () => JSON.stringify({permission_mode: 'auto'});" + slice("const CHAT_OPTS = {", "function chatOptsHtml") + "; return {chatOptsFor}; })()");
+    const { chatOptsFor: cof3 } = chatOptsWith(JSON.stringify({permission_mode: "auto"}));
     eq("nor runs in auto or accept-edits mode", JSON.stringify(cof3({prompt: "review"})), "{}");
     eq("a new chat keeps the chosen mode", JSON.stringify(cof2({})), '{"permission_mode":"bypassPermissions","model":"opus"}');
-    const { reviewPrompt: rp2 } = (0, eval)(slice("const GD = {cwd: null", "async function openChanges") + ";({reviewPrompt})");
     report("review prompt drops control characters (no ESC typed into the terminal)",
-           !/[\x00-\x1f]/.test(rp2([{path: "new\ttab\n.txt", line: 1, side: "new", code: "\x1b[31mred\x1b[0m", text: "ok\ttab"}], "x", "/r\n")));
+           !/[\x00-\x1f]/.test(reviewPrompt([{path: "new\ttab\n.txt", line: 1, side: "new", code: "\x1b[31mred\x1b[0m", text: "ok\ttab"}], "x", "/r\n")));
     report("review prompt: the instruction comes before the comments (a cut prompt keeps it)",
-           /^Code review: 1 comment on the x in \/r\. Address each one/.test(rp2([{path: "a", line: 1, side: "new", code: "", text: "t"}], "x", "/r")));
+           /^Code review: 1 comment on the x in \/r\. Address each one/.test(reviewPrompt([{path: "a", line: 1, side: "new", code: "", text: "t"}], "x", "/r")));
     const bash = {tool: "Bash", brief: "make", open: 1};
     eq("Allow once when the hook and the transcript name the same call", canAllow({perm: true, tool: "Bash", pending: bash}), true);
     eq("never before the request is known", canAllow({perm: true, tool: "Bash"}), false);
@@ -766,6 +908,7 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
 
     // Allow once only reaches the tab that runs that very session
     const TFS = (0, eval)("(() => { const normPath = p => String(p || ''); let TM = {terms: new Map()};"
+      + slice("// a terminal running Claude Code: the only kind", "function tabWaiting")
       + slice("/* The Ember tab running a session.", "function sessTitle")
       + "; return {termForSession, setTabs: l => { TM = {terms: new Map(l.map(t => [t.id, t]))}; }}; })()");
     const tab = (id, sid, extra) => Object.assign({id, sid, cwd: "/p", kind: "claude", dead: false}, extra || {});
@@ -780,6 +923,8 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
     eq("two unknown tabs in that folder: no guess", TFS.termForSession("S2", "/p"), null);
     TFS.setTabs([tab("a", "S1", {dead: true}), tab("s", null, {kind: "shell"})]);
     eq("dead tabs and shells never count", TFS.termForSession("S1", "/p"), null);
+    TFS.setTabs([tab("x", null, {kind: "codex"}), tab("y", null, {kind: "pi"})]);
+    eq("Codex and Pi terminals are never a Claude session's tab (no digit typed into them)", TFS.termForSession("S2", "/p"), null);
 
     const { gdStep } = (0, eval)(slice("// the next commentable line (hunk headers skipped)", "const gdFirstLine") + ";({gdStep})");
     const L = [{t: "@"}, {t: " "}, {t: "+"}, {t: "@"}, {t: "-"}, {t: " "}];
@@ -807,6 +952,63 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
     eq("a fork tab in a folder where a session waits", TW.tabWaiting({kind: "resume", sid: null, cwd: "/p"}), true);
     eq("a shell never", TW.tabWaiting({kind: "shell", cwd: "/p"}), false);
   }
+
+  /* desk · p6c */
+  {
+    const F = (0, eval)("(() => {" + slice("// modelFit: the twin of server.py", "const LMX = {")
+      + "; return {modelFit, fitText, fitBadge, lmSizes, lmGB, FIT_SHARE, TIGHT_SHARE, FIT_HEADROOM}; })()");
+    const G = 1024 ** 3, mem = 32 * G;
+    eq("gemma-4-12b fits well on 32 GB", F.modelFit(6773464929, mem), "fits");
+    eq("gpt-oss-20b fits well on 32 GB", F.modelFit(12110000000, mem), "fits");
+    eq("a 30B coder is tight on 32 GB", F.modelFit(17190000000, mem), "tight");
+    eq("gpt-oss-120b is too big on 32 GB", F.modelFit(63390000000, mem), "too big");
+    eq("the fits edge: 14 GB", F.modelFit(14 * G, mem) + "|" + F.modelFit(14 * G + 1, mem), "fits|tight");
+    eq("unknown size or memory: no verdict", F.modelFit(null, mem) === null && F.modelFit(G, null) === null, true);
+    // the twin keeps server.py's thresholds
+    const py = fs.readFileSync(path.join(ROOT, "server.py"), "utf8");
+    const pyv = k => { const m = new RegExp("^" + k + " = (.+)$", "m").exec(py); return m ? (0, eval)(m[1]) : NaN; };
+    eq("model_fit thresholds match server.py", [F.FIT_SHARE, F.TIGHT_SHARE, F.FIT_HEADROOM].join(),
+       [pyv("FIT_SHARE"), pyv("TIGHT_SHARE"), pyv("FIT_HEADROOM")].join());
+    F.lmSizes([{runtime: "lmstudio", id: "qwen/qwen3-coder-30b", size_bytes: 17190000000},
+               {runtime: "ollama", id: "qwen2.5:0.5b", size_bytes: 397821319}], mem);
+    eq("a picker label gets shape and word", F.fitText("lmstudio/qwen/qwen3-coder-30b"), " · ◆ tight");
+    eq("Ollama models too", F.fitText("ollama/qwen2.5:0.5b"), " · ✓ fits well");
+    eq("a hosted model gets nothing", F.fitText("openai/gpt-5"), "");
+    eq("the badge has a class for its glyph", F.fitBadge(63390000000, mem), '<span class="lmfit big">too big</span>');
+    eq("sizes read in GB", F.lmGB(6773464929) + "|" + F.lmGB(32 * G), "6.3 GB|32 GB");
+  }
+
+  /* desk · p5 */
+  {
+    // Tasks › Files re-parents the Workspace pane's explorer and Output folder instead of copying them
+    report("p5: Files is a task screen holding the pane's own #filesview and #vizview",
+           html.includes('<section id="scr-files"') && html.includes('SCREENS.push("files")')
+           && (html.match(/id="filesview"/g) || []).length === 1 && (html.match(/id="vizview"/g) || []).length === 1);
+    report("p5: Runs draws its lanes and keeps the ids its tests use",
+           ["acLanes", "acList", "acDetail", "acExport", "acCompare", "acClaim"].every(id => html.includes(`id="${id}"`)));
+  }
+
+  /* desk · merge: the stylesheet's braces balance (a lost "}" after a merge put every later rule
+     inside a media query, 2026-11-27) */
+  {
+    const css = html.slice(html.indexOf("<style>") + 7, html.indexOf("\n</style>")).replace(/\/\*[\s\S]*?\*\//g, "");
+    report("the stylesheet's braces balance", (css.match(/{/g) || []).length === (css.match(/}/g) || []).length);
+  }
+
+  /* desk · p4 */
+  {
+    // Tasks › Changes: which group of the file list a changed path goes in
+    const { chgKind } = (0, eval)(slice("// pure (tests/test_frontend.js lifts it): which group", "// an output in the centre of Changes")
+      .replace(/^[^\n]*\n/, "") + ";({chgKind})");
+    eq("a script is code", chgKind("R/02_build_panel.R"), "code");
+    eq("a figure is an output", chgKind("figures/event_study.png"), "output");
+    eq("a PDF is an output; a deck stays a file (its diff offers Preview as text and Output review)", chgKind("paper/main.pdf") + chgKind("talk.PPTX"), "outputcode");
+    eq("the live plan is the plan", chgKind(".claude/plan.md"), "plan");
+    eq("Ember's own review copies are not outputs", chgKind(".review/fig.png.reviewed.png"), "code");
+    eq("a plan-like name elsewhere is code", chgKind("docs/planning.md"), "code");
+  }
+
+  /* desk · p3: the conversation's washes are checked with the other theme contrasts, above */
 
   console.log(fails ? `\n${fails} failed` : `\nall passed`);
   process.exit(fails ? 1 : 0);
