@@ -353,7 +353,7 @@ class Runs:
                     self._event("claude/tool_result", {"run": rid, "id": b.get("tool_use_id"),
                                                        "ok": not b.get("is_error"),
                                                        "brief": brief(b.get("content")),
-                                                        "text": block_text(b.get("content"))[:16000]})
+                                                       "text": block_text(b.get("content"))[:16000]})
         elif kind == "rate_limit_event":
             info = msg.get("rate_limit_info") or {}
             self._event("claude/limit", {"run": rid, "status": info.get("status"), "type": info.get("rateLimitType"),

@@ -598,6 +598,52 @@ def test_a_claude_run_reports_live_usage_and_limits(agents, monkeypatch):
     srv.CLAUDE_RUNS.close()
 
 
+def test_a_codex_run_reports_live_usage_and_limits(agents):
+    """During a turn Codex sends thread/tokenUsage/updated (one per request; inputTokens includes
+    the cached ones) and account/rateLimits/updated (no threadId: every run hears it): the run's ctx
+    and limit are known while it works, and the same notification refreshes the Usage pane's cache."""
+    import fake_codex as fake
+    srv._codex_usage.update(t=0, v=None)
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "codex", "hello", model="gpt-x")
+    wait_runs(t["id"], 1)
+    pub = srv.run_public(srv.RUNS[a["id"]])
+    assert pub["status"] == "done", pub.get("error")
+    last, rl = fake.TOKEN_USAGE["last"], fake.RATE_LIMITS
+    assert pub["ctx"] == {"context": last["inputTokens"],
+                          "output": last["outputTokens"] + last["reasoningOutputTokens"],
+                          "requests": 1, "window": fake.TOKEN_USAGE["modelContextWindow"]}
+    assert pub["limit"] == {"status": "allowed", "type": "five_hour", "resets_at": rl["primary"]["resetsAt"]}
+    assert srv._codex_usage["v"]["windows"] == [{"used": 60, "mins": 300, "resets_at": rl["primary"]["resetsAt"]},
+                                                 {"used": 20, "mins": 10080, "resets_at": rl["secondary"]["resetsAt"]}]
+
+
+def test_codex_limit_view_names_the_window_that_matters():
+    """Allowed: the most used window; rejected: the full one, whichever it is; other lengths keep their minutes."""
+    rl = {"primary": {"usedPercent": 60, "windowDurationMins": 300, "resetsAt": 1},
+          "secondary": {"usedPercent": 80, "windowDurationMins": 10080, "resetsAt": 2}}
+    assert srv.codex_limit_view(rl) == {"status": "allowed", "type": "seven_day", "resets_at": 2}
+    rl.update(rateLimitReachedType="primary", primary={"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 3})
+    assert srv.codex_limit_view(rl) == {"status": "rejected", "type": "five_hour", "resets_at": 3}
+    short = srv.codex_limit_view({"primary": {"usedPercent": 10, "windowDurationMins": 120, "resetsAt": 4}})
+    assert short["type"] == "120m" and short["status"] == "allowed"
+
+
+def test_an_opencode_run_reports_live_usage(agents):
+    """message.updated carries an assistant message's tokens, and the same message is announced three
+    times (zeros at creation, the figures so far, the final ones): one request, the latest figures."""
+    import fake_opencode as fake
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "opencode", "hello", model="opencode/big-pickle")
+    wait_runs(t["id"], 1)
+    pub = srv.run_public(srv.RUNS[a["id"]])
+    assert pub["status"] == "done", pub.get("error")
+    tk = fake.TOKENS
+    assert pub["ctx"] == {"context": tk["input"] + tk["cache"]["read"] + tk["cache"]["write"],
+                          "output": tk["output"] + tk["reasoning"], "requests": 1, "window": None}
+    assert pub["ctx"]["context"] > 0 and pub["limit"] is None
+
+
 def test_terminals_get_embers_tools_when_ember_serves(monkeypatch, tmp_path):
     seen = {}
 

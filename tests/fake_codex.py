@@ -8,6 +8,8 @@ turn/start with sandboxPolicy (a turn in the other mode) records it as the threa
 --no-sandbox-policy refuses it (a Codex without the field).
 A line "@write <path>: <text>" writes <text> (\\n = newline) to <path> under
 the thread's cwd first, as a fileChange item: real edits for workflow tests.
+During a turn it sends thread/tokenUsage/updated (the turn's one request; inputTokens includes
+cachedInputTokens) and account/rateLimits/updated (RATE_LIMITS, no threadId: every listener hears it).
 FAKE_CODEX_STORE=<file> keeps the threads there like Codex's rollouts: a process that
 starts again (Ember restarted) finds them unloaded, and thread/resume loads one.
 """
@@ -28,6 +30,12 @@ FAIL_ONCE = sys.argv[sys.argv.index("--fail-init-once") + 1] if "--fail-init-onc
 waiting = {}                                    # our approval request id -> Event + answer
 APPROVAL_IDS = itertools.count()                 # like the real one: a server request's id is a number (0, 1, …)
 active = {}                                     # thread id -> (its running turn id, messages steered into it)
+LAST = {"inputTokens": 77463, "cachedInputTokens": 72960, "outputTokens": 512, "reasoningOutputTokens": 192,
+        "totalTokens": 77975}                   # one request, as Codex reports it (totalTokens = input + output)
+TOKEN_USAGE = {"last": LAST, "total": dict(LAST), "modelContextWindow": 258400}    # the turn made one request
+RATE_LIMITS = {"planType": "plus", "rateLimitReachedType": None, "credits": None,
+               "primary": {"usedPercent": 60, "windowDurationMins": 300, "resetsAt": 4102444800},
+               "secondary": {"usedPercent": 20, "windowDurationMins": 10080, "resetsAt": 4102444800}}
 
 
 def send(msg):
@@ -105,6 +113,8 @@ def run_turn(tid, turn, text):
                               "changes": [{"path": path.strip(), "kind": "update"}]})
     reply = "echo: " + text
     note("item/agentMessage/delta", threadId=tid, turnId=turn["id"], itemId="m1", delta=reply)
+    note("thread/tokenUsage/updated", threadId=tid, turnId=turn["id"], tokenUsage=TOKEN_USAGE)
+    note("account/rateLimits/updated", rateLimits=RATE_LIMITS)
     item = {"type": "agentMessage", "id": "m1", "text": reply}
     turn["items"] += [{"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": text}]}, item]
     turn["status"] = "completed"
@@ -196,8 +206,7 @@ def handle(msg):
         res = {"config": {"developer_instructions": "Answer in French." if own else None,
                           "sandbox_workspace_write": {"writable_roots": ["/mine"]} if own else None}}
     elif m == "account/rateLimits/read":
-        res = {"rateLimits": {"planType": "plus", "primary": {"usedPercent": 60, "windowDurationMins": 300, "resetsAt": 4102444800},
-                              "secondary": {"usedPercent": 26, "windowDurationMins": 10080, "resetsAt": 4102444800}}}
+        res = {"rateLimits": RATE_LIMITS}
     else:
         return send({"id": rid, "error": {"code": -32601, "message": "method not found: " + m}})
     send({"id": rid, "result": res})
