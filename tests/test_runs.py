@@ -50,6 +50,54 @@ def kinds(task):
     return [e["kind"] for e in srv.thread_read(task)]
 
 
+def test_thread_context_distinguishes_unfinished_replies(monkeypatch):
+    entries = [
+        {"kind": "reply", "agent": "codex", "model": "gpt-6.2-sol", "status": "failed",
+         "error": "broken", "text": "Now the MCP server function and route:", "steps": [
+             {"kind": "files", "text": "a.py", "paths": ["a.py"]},
+             {"kind": "edit", "path": "b.py", "text": "edit: b.py"},
+             {"kind": "command", "text": "ran pytest -q", "status": "failed"}]},
+        {"kind": "reply", "agent": "claude", "status": "stopped"},
+        {"kind": "reply", "agent": "opencode", "model": "test", "status": "done", "text": "Finished."},
+    ]
+    monkeypatch.setattr(srv, "thread_read", lambda task: entries)
+    context = srv.thread_context("task", "next")
+    assert ('Codex (gpt-6.2-sol) did not finish (failed: broken). Before it stopped it: '
+            'edited a.py, b.py; ran `pytest -q` (failed); 3 steps. '
+            'Its last words: "Now the MCP server function and route:"') in context
+    assert "Codex (gpt-6.2-sol): Now the MCP" not in context
+    assert "Claude Code did not finish (stopped)." in context
+    assert "OpenCode (test): Finished." in context
+
+
+def test_reply_digest_limits_files_commands_and_text():
+    steps = [{"kind": "write", "path": f"{i}.py"} for i in range(10)]
+    steps += [{"kind": "bash", "text": f"ran command-{i}"} for i in range(4)]
+    digest = srv.reply_digest({"agent": "codex", "status": "failed", "error": "x" * 250,
+                               "text": "a" * 350, "steps": steps})
+    assert "x" * 200 in digest and "x" * 201 not in digest
+    assert "7.py and 2 more" in digest and "8.py" not in digest
+    assert "command-0" not in digest and "`command-1`" in digest and "`command-3`" in digest
+    assert 'Its last words: "' + "a" * 300 + '"' in digest
+
+
+@pytest.mark.parametrize("size", [60000, 60001])
+def test_review_prompt_reports_a_cut_diff(monkeypatch, size):
+    loop = {"task": "task", "cwd": ".", "base": "a" * 40, "brief": "work",
+            "reviewer": {"agent": "codex"}}
+    monkeypatch.setitem(srv.LOOPS, "digest-test", loop)
+    monkeypatch.setitem(srv.RUNS, "writer", {})
+    monkeypatch.setattr(srv, "git_revision", lambda cwd: "b" * 40)
+    monkeypatch.setattr(srv, "git_out", lambda cwd, *args: "a.py" if "--name-only" in args else "x" * size)
+    monkeypatch.setattr(srv, "thread_add", lambda *args: None)
+    prompts = []
+    monkeypatch.setattr(srv, "start_run", lambda task, agent, prompt, **kw: prompts.append(prompt))
+    srv.loop_next("digest-test", {"id": "writer", "agent": "codex"})
+    assert "x" * 60000 in prompts[0] and "x" * 60001 not in prompts[0]
+    note = "(The diff above is cut at 60,000 of 60,001 characters; run git diff yourself for the rest.)"
+    assert (note in prompts[0]) == (size > 60000)
+
+
 def git_repo(path):
     for a in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
         subprocess.run(["git"] + a, cwd=path, check=True)

@@ -3211,6 +3211,40 @@ THREAD_CONTEXT_MAX = 8000                   # characters of the task's conversat
 THREAD_LINE_SHORT = 200                     # over the cap, older lines are cut to this, oldest first
 
 
+def reply_digest(e):
+    """Keep an unfinished run's last words distinct from a completed answer."""
+    who = tkname(e.get("agent")) + (f" ({e['model']})" if e.get("model") else "")
+    status = str(e.get("status") or "unknown")
+    error = " ".join(str(e.get("error") or "").split())[:200]
+    line = f"{who} did not finish ({status}{': ' + error if error else ''})."
+    steps = e.get("steps") or []
+    files, commands = [], []
+    for s in steps:
+        kind = str(s.get("kind") or "").lower()
+        if kind in ("files", "edit", "write", "multiedit", "patch", "apply_patch"):
+            paths = s.get("paths") or ([s["path"]] if s.get("path") else
+                                       (s.get("text") or "").split(", ") if kind == "files" else [])
+            for path in paths:
+                if path and path not in files:
+                    files.append(path)
+        if kind in ("command", "bash") and s.get("text"):
+            command = " ".join(s["text"].split())
+            command = command[4:] if command.startswith("ran ") else command
+            commands.append(f"`{command}`" + (" (failed)" if s.get("status") in ("error", "failed") else ""))
+    parts = []
+    if files:
+        parts.append("edited " + ", ".join(files[:8]) + (f" and {len(files) - 8} more" if len(files) > 8 else ""))
+    if commands:
+        parts.append("ran " + ", ".join(commands[-3:]))
+    if steps:
+        parts.append(f"{len(steps)} steps")
+    if parts:
+        line += " Before it stopped it: " + "; ".join(parts) + "."
+    if e.get("text"):
+        line += ' Its last words: "' + " ".join(str(e["text"])[-300:].split()) + '"'
+    return line
+
+
 def thread_context(task_id, prompt, after=None, before=None):
     """The task's conversation so far, as text for the next run, so every agent works in one
     conversation: your messages, every agent's answers, verdicts, hand-overs and checks.
@@ -3242,6 +3276,8 @@ def thread_context(task_id, prompt, after=None, before=None):
         k = e.get("kind")
         if k == "message":
             lines.append(f"You (the person): {(e.get('text') or '').strip()}")
+        elif k == "reply" and e.get("status") != "done":
+            lines.append(reply_digest(e))
         elif k == "reply" and (e.get("text") or e.get("error")):
             who = tkname(e.get("agent")) + (f" ({e['model']})" if e.get("model") else "")
             lines.append(f"{who}: {(e.get('text') or 'failed: ' + str(e.get('error'))).strip()[:6000]}")
@@ -4461,6 +4497,9 @@ def loop_next(lid, r):
         return loop_check(lid)
     prompt = (f"Review this exact revision ({(rev or '')[:10]}) of the work on: {L['brief']}\n\n"
               f"The diff against {L['base'][:10]}:\n```diff\n{diff[:60000]}\n```\n\n"
+              + (f"(The diff above is cut at 60,000 of {len(diff):,} characters; run git diff yourself for the rest.)\n\n"
+                 if len(diff) > 60000 else "")
+              +
               "Read the files you need. End with one line: VERDICT: approve, or VERDICT: changes followed by the one change you ask for.")
     v = start_run(L["task"], L["reviewer"]["agent"], prompt, model=L["reviewer"].get("model") or "", mode="read",
                   continue_run=False, context="Ember attached the exact diff of the revision to review.",
