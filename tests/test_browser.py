@@ -515,11 +515,18 @@ def test_handoff_from_codex_to_claude_starts_a_linked_session_and_the_original_r
     assert [x["provider"] for x in page.evaluate("TK.cur.sessions")] == ["codex", "claude"]
     assert "Claude Code" in page.locator("#tkmeta").inner_text()
     # the original is still there: pick it and send, Codex resumes it natively
+    messages = re.compile(r"/api/task/messages\?provider=codex&")
+    held = []
+    page.route(messages, lambda route: held.append(route), times=1)
     page.locator("#tkMore").click()
-    page.get_by_role("menuitemradio", name=re.compile("Codex session")).click()
-    page.wait_for_function("() => /Codex/.test($('#tkmeta').textContent)")
+    with page.expect_request(messages):
+        page.get_by_role("menuitemradio", name=re.compile("Codex session")).click()
     page.locator("#tktext").fill("one more line")
-    page.locator("#tktext").press("Enter")
+    # Finish loading the old messages while the person is typing the next one.
+    held[0].continue_()
+    page.wait_for_function("() => /echo: draft the summary/.test($('#tkconv').textContent)")
+    assert page.evaluate("document.activeElement.id") == "tktext"
+    page.keyboard.press("Enter")
     page.wait_for_function("() => /echo: one more line/.test($('#tkconv').textContent)", timeout=10000)
 
 

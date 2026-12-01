@@ -10172,6 +10172,7 @@ async function openTask(id, inPane){
   }
   renderTaskList(); renderTaskHead(); renderTopnav();
   renderTaskConv();                           // never the previous task's conversation under this title
+  $("#tktitle").focus({preventScroll: true});   // focus on navigation, before the person starts writing
   // a task with a team thread shows it; an older single-agent task, its agent's session
   THR.th = null; THR.pick.clear();
   const gen = TK.gen, sig = TK.abort.signal;
@@ -10181,7 +10182,6 @@ async function openTask(id, inPane){
     renderTaskHead(); renderThread();
     tkFollowThread(gen, sig);
     tkSummary();
-    $("#tktitle").focus({preventScroll: true});
     return;
   }
   // follow first, then read: an event between the two would otherwise be skipped
@@ -10190,7 +10190,6 @@ async function openTask(id, inPane){
   else if(s && s.provider === "opencode") tkFollowOpenCode(TK.gen, s.id, TK.abort.signal);
   await tkLoadMessages();
   tkSummary();
-  $("#tktitle").focus({preventScroll: true});
 }
 function renderTaskHead(){
   const t = TK.cur;
