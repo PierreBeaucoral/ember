@@ -573,6 +573,31 @@ def test_claude_runs_headless_read_only_and_resumes(agents, monkeypatch):
     srv.CLAUDE_RUNS.close()
 
 
+def test_a_claude_run_reports_live_usage_and_limits(agents, monkeypatch):
+    """Each assistant line carries message.id and usage, and a rate_limit_event line comes before
+    the result: the run's context, output and request count are known while it works (run_public's
+    ctx), and the account's limits too (limit)."""
+    import claude_client
+    import fake_claude_headless as fake
+    home = agents.parent                   # the fake's own home and Claude config: never the person's
+    monkeypatch.setattr(srv, "CLAUDE_ROOT", home / "claude-root")
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")],
+                        env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "claude-root"))))
+    monkeypatch.setattr(srv, "SERVER_PORT", 1)
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "claude", "please read note.txt", model="haiku")
+    wait_runs(t["id"], 1)
+    pub = srv.run_public(srv.RUNS[a["id"]])
+    assert pub["status"] == "done", pub.get("error")
+    u = fake.USAGE                         # on every line of a message; the message is counted once
+    # the Read, the refused Bash, the reply: three API messages, so three requests
+    assert pub["ctx"] == {"context": u["input_tokens"] + u["cache_creation_input_tokens"] + u["cache_read_input_tokens"],
+                          "output": 3 * u["output_tokens"], "requests": 3, "window": None}
+    assert pub["ctx"]["context"] > 0
+    assert pub["limit"] == {"status": "allowed", "type": "five_hour", "resets_at": fake.RESETS_AT}
+    srv.CLAUDE_RUNS.close()
+
+
 def test_terminals_get_embers_tools_when_ember_serves(monkeypatch, tmp_path):
     seen = {}
 

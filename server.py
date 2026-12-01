@@ -3119,7 +3119,7 @@ def run_public(r):
     """What the page and ember_mcp.py see of a run."""
     keys = ("id", "task", "agent", "model", "where", "mode", "by", "council", "role", "status", "started",
             "ended", "result", "error", "live", "steps", "session", "usage", "continues", "cwd", "worktree",
-            "revision", "loop")
+            "revision", "loop", "ctx", "limit")
     out = {k: r.get(k) for k in keys}
     if r.get("status") not in ("running", "asking") and out["steps"]:   # the reply entry has the details
         out["steps"] = [{k: v for k, v in x.items() if k != "detail"} for x in out["steps"]]
@@ -3687,6 +3687,12 @@ def run_follow(r):
                                 if "detail" not in s:       # a command or search: now with its output
                                     d, f = tool_detail(s.get("kind"), inputs.get(p.get("id")), p.get("text") or "")
                                     give_detail(r, s, d, f)
+                    elif m == "claude/usage":       # live: one API message; its context is the latest
+                        old = r.get("ctx") or {}
+                        r["ctx"] = {"context": p["context"], "output": old.get("output", 0) + p["output"],
+                                    "requests": old.get("requests", 0) + 1, "window": None}    # Claude's window: not known here
+                    elif m == "claude/limit":       # the latest word on the account's limits
+                        r["limit"] = {"status": p.get("status"), "type": p.get("type"), "resets_at": p.get("resets_at")}
                     elif m == "claude/done":
                         r["usage"] = p.get("usage")
                         return run_end(r, "failed" if p.get("is_error") else "done",

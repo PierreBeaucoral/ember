@@ -48,7 +48,8 @@ def test_a_run_streams_and_finishes(runs, tmp_path):
     assert len(r["id"]) == 8 and len(r["session"]) == 36
     done = wait_for(runs, "claude/done", r["id"])
     assert done["params"]["result"] == "echo: hello there" and done["params"]["is_error"] is False
-    assert methods(runs, r["id"]) == ["claude/started", "claude/delta", "claude/text", "claude/done"]
+    assert methods(runs, r["id"]) == ["claude/started", "claude/delta", "claude/usage", "claude/text", "claude/limit",
+                                      "claude/done"]
     st = runs.state(r["id"])
     assert st["status"] == "done" and st["result"] == "echo: hello there"
     assert st["usage"]["output_tokens"] == 5 and st["duration_ms"] == 1234 and st["error"] is None
@@ -143,6 +144,28 @@ def test_a_sub_agent_shows_its_tools_but_not_its_text(runs, tmp_path):
     said = "".join(p.get("text") or "" for p in ev if p is not None and "text" in p and "id" not in p)
     assert "SUBTEXT" not in said                          # neither its deltas nor its text join the reply
     assert runs.state(r["id"])["result"] == "echo: call a subagent"
+
+
+def test_line_reports_a_messages_usage_once_and_never_a_sub_agents(runs):
+    """_line, directly: one API message over two lines (same message.id) is one claude/usage; a
+    sub-agent's line (parent_tool_use_id) none; usage keys missing count as 0; a rate_limit_event
+    line is claude/limit."""
+    usage = {"input_tokens": 3, "cache_creation_input_tokens": 1200, "cache_read_input_tokens": 45000, "output_tokens": 210}
+
+    def line(mid, content, u=usage, **kw):
+        return {"type": "assistant", "message": {"id": mid, "usage": u, "content": content}, **kw}
+    st = {}
+    runs._line("r1", st, line("msg_1", [{"type": "text", "text": "a"}]))
+    runs._line("r1", st, line("msg_1", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]))   # same message
+    runs._line("r1", st, line("msg_2", [{"type": "text", "text": "b"}], u={"output_tokens": 7}))
+    runs._line("r1", st, line("msg_s", [{"type": "text", "text": "the critic's"}], parent_tool_use_id="t1"))
+    runs._line("r1", st, {"type": "rate_limit_event", "session_id": "s", "rate_limit_info": {
+        "status": "rejected", "resetsAt": 1791478200, "rateLimitType": "five_hour", "isUsingOverage": False}})
+    got = [(e["method"], e["params"]) for e in runs.events_since(0)["events"]]
+    assert [m for m, _ in got] == ["claude/usage", "claude/text", "claude/tool", "claude/usage", "claude/text", "claude/limit"]
+    assert [p for m, p in got if m == "claude/usage"] == [{"run": "r1", "context": 46203, "output": 210},
+                                                          {"run": "r1", "context": 0, "output": 7}]
+    assert got[-1][1] == {"run": "r1", "status": "rejected", "type": "five_hour", "resets_at": 1791478200}
 
 
 def test_verdict_text_reaches_the_result(runs, tmp_path):
