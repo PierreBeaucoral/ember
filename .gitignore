@@ -3,6 +3,11 @@ viz/
 .token
 .state.json
 
+# local project working notes
+/MEMORY.md
+/session_logs/
+/quality_reports/
+
 # backups (your file-safety convention: cp file.py file.py.bak)
 *.bak
 *.bak-*

@@ -326,8 +326,8 @@ def test_graph_query_asks_the_folders_graph_and_an_edit_run_refreshes_it(agents,
     srv.start_run(t["id"], "codex", "change app.py", model="gpt-x", mode="edit")
     wait_runs(t["id"], 1)
     for _ in range(100):                                                  # the refresh is on a thread of its own
-        if f"{here} update {here}" in (ran.read_text() if ran.exists() else ""):
-            break
+        if f"{here} update {here}" in (ran.read_text() if ran.exists() else "") and not srv.GRAPHIFY_REFRESHING:
+            break                                                         # the flag clears after the process exits
         time.sleep(0.1)
     assert f"{here} update {here}" in ran.read_text() and not srv.GRAPHIFY_REFRESHING
     srv.start_run(t["id"], "codex", "only read", model="gpt-x", mode="read")    # a read run edits nothing
