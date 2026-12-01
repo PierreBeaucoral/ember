@@ -4,9 +4,8 @@
 
 - Keep keyboard focus in the message box when a conversation finishes loading,
   so Enter sends the message you are composing after switching sessions.
-- Stabilized browser checks for PDF full-screen exit and Codex session recovery
-  after a restart. The tests now wait for the full-screen transition and the
-  Codex run to finish before checking their final state.
+- Stabilized browser checks for PDF full-screen exit, Codex session recovery
+  after a restart, and keyboard navigation in long histories.
 
 ## 2.0.0 (2026-12-01): agents that work together, on the editor's desk
 

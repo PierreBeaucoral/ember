@@ -1018,7 +1018,8 @@ def test_scrolling_up_loads_older_turns_in_place_and_j_k_cross_the_edges(long_pa
     assert pg.evaluate("$('#main').scrollTop") > 1000
     # k from the first turn shown: the one above it, fetched when needed
     _open(pg, long_ember, jump=2 * 400)                   # far: a run that starts at turn 400
-    pg.wait_for_function("() => VIEW.turnEls[400] && VIEW.lo <= 400")   # (scrolled near the top, it may load above)
+    _flashed(pg, "Prompt 400:")                          # the deep link's scheduled scroll has happened
+    pg.wait_for_function("() => !VIEW.loading")
     first = pg.evaluate("() => { const m = $('#main'); m.onscroll = null; const k = VIEW.lo;"
                         " m.scrollTop += VIEW.turnEls[k].getBoundingClientRect().top - m.getBoundingClientRect().top - 8; return k; }")
     pg.evaluate(f"VIEW.turnEls[{first}].querySelector('.thead').focus({{preventScroll: true}})")   # keys need the timeline
