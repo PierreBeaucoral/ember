@@ -1737,6 +1737,19 @@
   .cvstep.has pre, .cvstep.has .diff { margin:4px 0 8px 20px; max-height:280px; overflow:auto; font:var(--fs-label)/1.5 var(--mono); white-space:pre; }
   .cvstep.has pre { padding:6px 8px; background:var(--panel2); border-radius:var(--r-s); color:var(--fg); }
   .cvstep .cvfiles { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0 0 20px; }
+  /* the agent's latest to-do list (2026-12-02), pinned over the "now" line while it runs (cvTodo): a mark per
+     item as the Plan pane's boxes: done (✓), the one in progress (•, pulsing), pending */
+  .cvtodo { list-style:none; margin:8px 0 0; padding:0; color:var(--dim); font-family:var(--sans); font-size:var(--fs-meta); line-height:1.6;
+            display:flex; flex-direction:column; gap:1px; }
+  .cvtodo li { display:flex; align-items:center; gap:7px; min-width:0; }
+  .cvtodo li > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cvtodo i { flex:none; width:13px; height:13px; box-sizing:border-box; border:1.5px solid var(--dim); border-radius:var(--r-s);
+              display:flex; align-items:center; justify-content:center; font-style:normal; font-size:var(--fs-label); line-height:1; color:var(--bg); }
+  .cvtodo .cvth { color:var(--fg); font-weight:550; }                         /* "To-do · 3 of 7 done" */
+  .cvtodo .done i { background:var(--accent); border-color:var(--accent); }
+  .cvtodo .now i { border-color:var(--think); color:var(--think); animation:rdotpulse 1.2s ease-in-out infinite; }
+  .cvtodo .now > span { color:var(--fg); font-weight:550; }
+  .cvtodo em { margin-left:5px; color:var(--think); font-style:normal; font-size:var(--fs-label); }   /* a cancelled item: done, and says so */
   .cvlink { display:inline-flex; align-items:center; gap:4px; padding:1px 6px; border:1px solid var(--border); border-radius:var(--r-s);
             background:var(--panel); color:var(--accent); font:var(--fs-label) var(--mono); cursor:pointer; }
   .cvlink:hover { border-color:var(--accent); }
@@ -11237,23 +11250,43 @@ function cvStep(s, rich, cwd, inner){
 }
 // the step that launches a sub-agent: Claude's Task / Agent tool
 const cvSpawns = s => /^(task|agent)$/i.test(String(s.kind || ""));
-// a step list as rows. A sub-agent's steps (sub: true) that come right after the Task/Agent step that
-// launched it nest under it, so the top level reads as the lead agent's actions; with no such step
-// before them (a list cut mid-group) they stay flat.
-// ponytail: the grouping is by order, not by parent id: parallel sub-agents interleave their steps after
-// the first Task, so they share one nest. Upgrade when steps carry the parent id.
+// a step list as rows. A sub-agent's steps (sub: true) nest under the Task/Agent step that launched it, so
+// the top level reads as the lead agent's actions: by the tool_use id each carries (parent) wherever that
+// row is in the list (parallel sub-agents interleave their steps); with no parent id (an older run), the
+// ones right after their Task; one whose parent is not in the list (a list cut mid-group) stays flat.
 function cvRows(list, rich, cwd){
-  let h = "";
-  for(let i = 0; i < list.length; i++){
-    const s = list[i];
-    if(cvSpawns(s) && list[i + 1] && list[i + 1].sub){
-      let j = i + 1, sub = "";
-      while(j < list.length && list[j].sub) sub += cvStep(list[j++], rich, cwd);
-      h += cvStep(s, rich, cwd, `<ul class="cvsteps sub">${sub}</ul>`);
-      i = j - 1;
-    } else h += cvStep(s, rich, cwd);
+  const at = new Map();                            // a tool_use id -> the step that carries it
+  list.forEach(s => { if(s.tool && !at.has(s.tool)) at.set(s.tool, s); });
+  const kids = new Map(), nest = (p, i) => { (kids.get(p) || kids.set(p, []).get(p)).push(i); };   // step -> its steps' ranks
+  const flat = [];                                 // ranks of the steps not nested by parent id
+  list.forEach((s, i) => {
+    const p = s.sub && s.parent && at.get(s.parent);
+    p && p !== s ? nest(p, i) : flat.push(i);
+  });
+  const root = [];
+  for(let k = 0; k < flat.length; k++){            // by order, the fallback: the sub steps right after their Task
+    const i = flat[k], s = list[i];
+    let j = k + 1;
+    if(cvSpawns(s)) while(j < flat.length && list[flat[j]].sub && !list[flat[j]].parent) nest(s, flat[j++]);
+    root.push(i);
+    k = j - 1;
   }
-  return `<ul class="cvsteps">${h}</ul>`;
+  const row = i => { const s = list[i], under = (kids.get(s) || []).sort((a, b) => a - b);   // each keeps its place
+    return cvStep(s, rich, cwd, under.length ? `<ul class="cvsteps sub">${under.map(row).join("")}</ul>` : ""); };
+  return `<ul class="cvsteps">${root.map(row).join("")}</ul>`;
+}
+const CV_TODO_MAX = 8;       // items of the to-do list shown, then "+n more"
+// the agent's latest to-do list (r.todos: [{text, status}]), pinned over the "now" line while it runs: a mark
+// per item (done, the one in progress, pending; a cancelled one is done and says so), at most CV_TODO_MAX items
+// in the window that holds the one in progress (else the first not done), then "+n more"; "3 of 7 done" on top.
+function cvTodo(r){
+  const all = r.todos || [], done = t => t.status === "completed" || t.status === "cancelled", now = t => t.status === "in_progress";
+  if(!all.length) return "";
+  const n = all.length, cur = all.findIndex(now);
+  const from = Math.max(0, Math.min(cur < 0 ? all.findIndex(t => !done(t)) : cur, n - CV_TODO_MAX));
+  const shown = all.slice(from, from + CV_TODO_MAX), more = n - shown.length, item = t =>
+    `<li class="${done(t) ? "done" : now(t) ? "now" : ""}"><i aria-hidden="true">${done(t) ? "✓" : now(t) ? "•" : ""}</i><span>${esc(t.text || "")}${t.status === "cancelled" ? "<em>cancelled</em>" : ""}</span></li>`;
+  return `<ul class="cvtodo"><li class="cvth">To-do · ${all.filter(done).length} of ${n} done</li>${shown.map(item).join("")}${more > 0 ? `<li class="more">+${more} more</li>` : ""}</ul>`;
 }
 // a running card's elapsed time: m:ss, h:mm:ss over an hour (pure; tested)
 const fmtSince = s => {
@@ -11265,14 +11298,16 @@ const fmtSince = s => {
 const fmtCtx = n => fmtTok(n).replace(/\.0+(?=[kM]$)/, "");
 // what a running agent does now: one line under its last steps. The dots, then "Read notes.md · 0:20 ·
 // 5 steps · 2 by sub-agents · 182k / 258k context": the step that runs (as its row words it), else
-// "Writing" once words came and no tool runs, else "Thinking"; "Needs you" while it waits on the person;
-// the limit when the provider refused the request. The clock (data-since: its start, epoch s) ticks on
-// its own timer between two polls. A <p>: morph pairs a card's children by tag name, and the line sits
-// where an approval box comes and goes, so its tag is one no other child of the card has.
+// "Writing" once words came and no tool runs, else "Thinking" with the thinking so far when the agent
+// reported any ("Thinking · ~1.2k tokens": r.thinking, ≈ 4 characters a token); "Needs you" while it waits on
+// the person; the limit when the provider refused the request. The clock (data-since: its start, epoch s)
+// ticks on its own timer between two polls. A <p>: morph pairs a card's children by tag name, and the line
+// sits where an approval box comes and goes, so its tag is one no other child of the card has.
 function cvNow(r, st, steps, asks){
   const now = Date.now() / 1000, on = [...steps].reverse().find(cvLive), w = on ? cvWords(on) : null;
+  const words = String(r.live || "").trim(), thought = +r.thinking || 0;
   const doing = w ? (on.sub ? "sub-agent: " : "") + w.verb + (w.t && w.v !== "Updated the to-do list" ? " " + w.t : "")
-    : String(r.live || "").trim() ? "Writing" : "Thinking";
+    : words ? "Writing" : thought ? `Thinking · ~${fmtCtx(thought)} tokens` : "Thinking";
   const sub = steps.filter(x => x.sub).length, ctx = r.ctx, tok = ctx && +ctx.context || 0, win = ctx && +ctx.window || 0;
   const lim = r.limit && r.limit.status === "rejected" && r.limit.resets_at ? r.limit.resets_at - now : null;
   return `<p class="cvnow" role="status"><span class="cvtyping" aria-hidden="true"><i></i><i></i><i></i></span>${[
@@ -11335,7 +11370,7 @@ function runCard(e, r, rep, compact){
     ${st === "asking" ? `<div class="tkask" style="margin-left:0"><b>${esc(tkName(e.by))} wants ${esc(name)} to edit files.</b>
       <span class="hact" style="margin:0"><button class="btn-primary" data-runallow="${esc(e.run)}">Allow</button>
       <button class="btn-quiet" data-runstop="${esc(e.run)}">Decline</button></span></div>` : ""}
-    ${on && n ? rows(steps.slice(-3)) : ""}${on ? cvNow(r, st, steps, asks) : ""}
+    ${on && n ? rows(steps.slice(-3)) : ""}${on ? cvTodo(r) + cvNow(r, st, steps, asks) : ""}
     <details class="cvused"><summary>${n ? `Used ${n} tool${n === 1 ? "" : "s"}` : "Details"}${more ? `<span> · ${more}</span>` : ""}</summary>
       <div class="act">
         <h5>Tool calls the agent reported</h5>${n ? rows(steps, true) : `<div class="na">none reported</div>`}

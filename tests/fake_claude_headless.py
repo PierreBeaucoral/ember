@@ -13,6 +13,8 @@ before the result. The prompt steers it:
                 ("deaf" too: takes it but never echoes nor answers it)
     "read"      a Read tool_use + ok tool_result, then a refused Bash (is_error, block list)
     "subagent"  an Agent tool_use whose sub-agent streams text and a Read (parent_tool_use_id set)
+    "todos"     a system/thinking_tokens line, a thinking block, a TodoWrite tool_use (TODOS) + ok
+                tool_result, then an Agent tool_use and one tool line of its sub-agent (parent_tool_use_id)
     "slow"      sleeps 30 s between lines (for Stop)
     "VERDICT"   the text ends with "VERDICT: changes\\nPlease rename x to count."
     "malformed" garbage, a JSON list and an unknown type among the lines
@@ -31,6 +33,10 @@ BOOLEAN = {"-p", "--print", "--verbose", "--include-partial-messages", "--strict
 USAGE = {"input_tokens": 3, "cache_creation_input_tokens": 1200, "cache_read_input_tokens": 45000,
          "output_tokens": 210, "service_tier": "standard"}     # message.usage, as Claude Code 2.1.332 reports it
 RESETS_AT = 1791478200                                          # a rate_limit_event's resetsAt (epoch seconds)
+THINKING = "First, I should list the steps. " * 16              # the lead's thinking block (512 characters: ≈ 128 tokens)
+TODOS = [{"content": "Read the code", "status": "completed", "activeForm": "Reading the code"},     # TodoWrite's input
+         {"content": "Edit server.py", "status": "in_progress", "activeForm": "Editing server.py"},
+         {"content": "Run the tests", "status": "pending", "activeForm": "Running the tests"}]
 
 
 def parse(args):
@@ -145,6 +151,16 @@ def turn(flags, prompt, inbox):
             parent_tool_use_id="toolu_a")
         out({"type": "user", "session_id": sid, "parent_tool_use_id": None, "message": {"content": [
             {"tool_use_id": "toolu_a", "type": "tool_result", "content": "score 91"}]}})
+    if "todos" in prompt:                  # thinking (counted by Ember), a to-do list, a sub-agent's tool (parent_tool_use_id)
+        out({"type": "system", "subtype": "thinking_tokens", "session_id": sid, "thinking_tokens": 9})
+        api("msg_t", [{"type": "thinking", "thinking": THINKING, "signature": "x"},
+                      {"type": "tool_use", "id": "toolu_t", "name": "TodoWrite", "input": {"todos": TODOS}}])
+        out({"type": "user", "session_id": sid, "message": {"content": [
+            {"tool_use_id": "toolu_t", "type": "tool_result", "content": "Todos have been modified successfully."}]}})
+        api("msg_b", [{"type": "tool_use", "id": "toolu_b", "name": "Agent",
+                       "input": {"subagent_type": "explorer", "description": "Map the folder", "prompt": "x"}}])
+        api("msg_s2", [{"type": "tool_use", "id": "toolu_s2", "name": "Grep", "input": {"pattern": "def run_"}}],
+            parent_tool_use_id="toolu_b")
     if "steer-me" in prompt:                # mid-turn: a tool runs, a message sent now joins this turn
         api("msg_w", [{"type": "tool_use", "id": "toolu_w", "name": "Bash", "input": {"command": "sleep 1"}}])
         try:

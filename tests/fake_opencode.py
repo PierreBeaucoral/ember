@@ -5,7 +5,8 @@ routes opencode_client.py uses, with the shapes the real server sent.
 
 A prompt is echoed back ("echo: <text>") by model ollama/qwen-fake, whose API
 is on 127.0.0.1 (so Ember labels it local). A prompt containing "run" first
-asks permission for bash `make test` and waits for the answer.
+asks permission for bash `make test` and waits for the answer. One containing
+"todos" sends todo.updated (TODOS: an item may be cancelled).
 An assistant message is announced (message.updated) as the real one does: created
 with zero tokens, then with the figures so far, then its final ones (TOKENS).
 Test hooks: POST /fake/drop closes every event stream; with ?hold=1 new ones
@@ -40,6 +41,10 @@ last_update = 0
 NO_TOKENS = {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}   # every message is created with these
 TOKENS = {"input": 5314, "output": 2555, "reasoning": 0, "cache": {"read": 132672, "write": 0},
           "total": 140541}               # an assistant message's final info.tokens, as the real one reports them
+TODOS = [{"id": "1", "content": "Read the code", "status": "completed", "priority": "medium"},    # todo.updated's list
+         {"id": "2", "content": "Edit server.py", "status": "in_progress", "priority": "high"},
+         {"id": "3", "content": "Run the tests", "status": "pending", "priority": "medium"},
+         {"id": "4", "content": "Refactor the tests", "status": "cancelled", "priority": "low"}]
 
 
 def nid(prefix):
@@ -108,6 +113,8 @@ def _turn(sid, directory, text, system=None):
                              "state": {"status": "completed" if ok else "error",
                                        "input": {"command": "make test"}, "title": "make test"}})
         reply = reply if ok else "declined"
+    if "todos" in text:
+        emit(directory, "todo.updated", {"sessionID": sid, "todos": TODOS})
     reasoning = {"id": nid("prt"), "type": "reasoning", "text": ""}
     emit(directory, "message.part.updated", {"sessionID": sid, "part": reasoning, "time": 3})
     emit(directory, "message.part.delta", {"sessionID": sid, "messageID": msg["info"]["id"],

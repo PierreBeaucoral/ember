@@ -28,8 +28,9 @@ WebSearch/WebFetch; the person's own allow rules add the rest. Read runs have no
 connectors). (acceptEdits was tried live and let `touch` through Bash, so it is
 not used.) Checked live on 2026-11-26: a read run that tried Write was refused
 and created nothing; on 2026-11-27, nor did a `coder` sub-agent or a Bash skill.
-A sub-agent's lines carry parent_tool_use_id: its tools are shown (sub: true),
-its text is not taken as the reply.
+A sub-agent's lines carry parent_tool_use_id: its tools are shown (sub: true, and parent:
+the tool_use id that launched the agent), its text is not taken as the reply. The lead's
+thinking blocks are counted, never sent as text (claude/thinking: their length in characters).
 
 Shapes observed from Claude Code 2.1.332 (`--verbose --include-partial-messages`),
 keys only, one line each; the reader uses the ones marked *:
@@ -338,10 +339,15 @@ class Runs:
                     "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")),
                     "output": u.get("output_tokens") or 0})
             for b in m.get("content") or []:
-                if b.get("type") == "text" and b.get("text") and not sub:
+                if b.get("type") == "thinking":
+                    if not sub:                 # the lead's thinking is counted (its length), never shown
+                        th = b.get("thinking")
+                        self._event("claude/thinking", {"run": rid, "chars": len(th) if isinstance(th, str) else 0})
+                elif b.get("type") == "text" and b.get("text") and not sub:
                     self._event("claude/text", {"run": rid, "text": b["text"]})
                 elif b.get("type") == "tool_use":
                     self._event("claude/tool", {"run": rid, "id": b.get("id"), "name": b.get("name"), "sub": bool(sub),
+                                                "parent": sub,     # a sub-agent's tool: the tool_use id that launched it
                                                 "brief": brief(b.get("input")), "input": capped(b.get("input"))})
         elif kind == "user" and msg.get("isReplay") and not sub:
             with st["_io"]:                     # a message of ours, taken in

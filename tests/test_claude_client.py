@@ -168,6 +168,27 @@ def test_line_reports_a_messages_usage_once_and_never_a_sub_agents(runs):
     assert got[-1][1] == {"run": "r1", "status": "rejected", "type": "five_hour", "resets_at": 1791478200}
 
 
+def test_line_counts_the_leads_thinking_and_names_a_sub_agents_parent(runs):
+    """_line: each thinking block of the lead's is claude/thinking (its length in characters, never its
+    text; a system/thinking_tokens line nothing); a sub-agent's none. claude/tool carries parent: the
+    tool_use id that launched a sub-agent's tool, None for the lead's own."""
+    st = {}
+    runs._line("r1", st, {"type": "system", "subtype": "thinking_tokens", "session_id": "s", "thinking_tokens": 9})
+    runs._line("r1", st, {"type": "assistant", "message": {"id": "m1", "usage": {}, "content": [
+        {"type": "thinking", "thinking": "Let me see. " * 10, "signature": "x"}, {"type": "thinking", "thinking": ""}]}})
+    runs._line("r1", st, {"type": "assistant", "message": {"id": "m2", "usage": {}, "content": [
+        {"type": "tool_use", "id": "t1", "name": "Agent", "input": {}}]}})
+    runs._line("r1", st, {"type": "assistant", "parent_tool_use_id": "t1", "message": {"id": "m3", "usage": {}, "content": [
+        {"type": "thinking", "thinking": "the critic's own"},
+        {"type": "tool_use", "id": "t2", "name": "Read", "input": {}}]}})
+    got = [(e["method"], e["params"]) for e in runs.events_since(0)["events"]]
+    assert [m for m, _ in got] == ["claude/usage", "claude/thinking", "claude/thinking", "claude/usage", "claude/tool", "claude/tool"]
+    assert [p for m, p in got if m == "claude/thinking"] == [{"run": "r1", "chars": 120}, {"run": "r1", "chars": 0}]
+    lead, sub = [p for m, p in got if m == "claude/tool"]
+    assert (lead["sub"], lead["parent"], sub["sub"], sub["parent"]) == (False, None, True, "t1")
+    assert all("Let me see" not in json.dumps(p) and "critic" not in json.dumps(p) for _, p in got)   # the length, not the words
+
+
 def test_verdict_text_reaches_the_result(runs, tmp_path):
     r = runs.start(str(tmp_path), "review: VERDICT please")
     wait_for(runs, "claude/done", r["id"])

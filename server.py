@@ -3142,7 +3142,7 @@ def run_public(r):
     """What the page and ember_mcp.py see of a run."""
     keys = ("id", "task", "agent", "model", "where", "mode", "by", "council", "role", "status", "started",
             "ended", "result", "error", "live", "steps", "session", "usage", "continues", "cwd", "worktree",
-            "revision", "loop", "ctx", "limit")
+            "revision", "loop", "ctx", "limit", "todos", "thinking")
     out = {k: r.get(k) for k in keys}
     if r.get("status") not in ("running", "asking") and out["steps"]:   # the reply entry has the details
         out["steps"] = [{k: v for k, v in x.items() if k != "detail"} for x in out["steps"]]
@@ -3631,6 +3631,42 @@ def step_path(inp):
     return v if isinstance(v, str) and v else None
 
 
+def tool_input(inp):
+    """A claude/tool event's input as a dict: Claude Code sends one; text, should its JSON ever come unparsed."""
+    if isinstance(inp, str):
+        try:
+            inp = json.loads(inp)
+        except ValueError:
+            return {}
+    return inp if isinstance(inp, dict) else {}
+
+
+def todo_list(items, key, statuses=None):
+    """An agent's to-do list as the page shows it: [{"text", "status"}], each item's text under its own
+    key (Claude: content, Codex: step, OpenCode: content); statuses renamed (Codex's inProgress)."""
+    out = []
+    for x in items if isinstance(items, list) else []:
+        if isinstance(x, dict) and isinstance(x.get(key), str) and x[key]:
+            s = x.get("status")
+            s = (statuses or {}).get(s, s) if isinstance(s, str) else None
+            if s in ("pending", "in_progress", "completed", "cancelled"):
+                out.append({"text": x[key], "status": s})
+    return out
+
+
+def item_chars(it):
+    """The text a Codex reasoning item carries, in whichever field it is (summary: text or blocks; content)."""
+    def flat(x):
+        if isinstance(x, str):
+            return x
+        if isinstance(x, list):
+            return "".join(flat(v) for v in x)
+        if isinstance(x, dict):               # a block: its text, or the same fields one level down
+            return "".join(flat(v) for k, v in x.items() if k in ("text", "summary", "content"))
+        return ""
+    return flat([it.get(k) for k in ("text", "summary", "content")])
+
+
 def run_follow(r):
     """Follow one run to its end: live text and steps for the page, then the reply."""
     try:
@@ -3664,6 +3700,11 @@ def run_follow(r):
                                   "status": it.get("status"), "paths": [x.get("path", "") for x in ch], **times}
                             r["steps"].append(give_detail(r, st, "\n".join(
                                 f"@@ {x.get('path')} @@\n{x.get('diff')}" for x in ch if x.get("diff")), "diff"))
+                        elif it.get("type") == "reasoning":     # counted, never shown: ≈ 4 characters a token
+                            r["thinking"] = r.get("thinking", 0) + len(item_chars(it)) // 4
+                    elif e["method"] == "turn/plan/updated" and p.get("turnId") in (r.get("turn"), None):
+                        # Its plan: the latest list for this turn replaces the one before.
+                        r["todos"] = todo_list(p.get("plan"), "step", {"inProgress": "in_progress"})
                     elif e["method"] == "turn/completed" and (p.get("turn") or {}).get("id") in (r.get("turn"), None):
                         turn = p.get("turn") or {}
                         texts = [i.get("text") or "" for i in turn.get("items") or [] if i.get("type") == "agentMessage"]
@@ -3726,6 +3767,8 @@ def run_follow(r):
                             out = st.get("output") or st.get("error") or md.get("output") or ""
                             r["steps"].append(give_detail(r, step, *tool_detail(
                                 part.get("tool"), inp, out if isinstance(out, str) else "", md.get("diff") or "")))
+                    elif e["method"] == "todo.updated":      # its latest list replaces the one before ("cancelled" stays)
+                        r["todos"] = todo_list(p.get("todos"), "content")
                     elif e["method"] == "session.error":
                         err = p.get("error") or {}
                         if err.get("name") != "MessageAbortedError":
@@ -3753,15 +3796,22 @@ def run_follow(r):
                             r["live"] += ("\n\n" if r["live"] else "") + (p.get("text") or "")
                     elif m == "claude/tool":
                         # ≈: when Ember read the stream event, not when the tool ran
-                        inp = p.get("input") or {}
+                        inp = tool_input(p.get("input"))
                         step = {"kind": p.get("name"), "text": f"{p.get('name')}: {p.get('brief') or ''}",
-                                **({"sub": True} if p.get("sub") else {}),     # a sub-agent's (under Task/Agent)
                                 "status": "started", "tool": p.get("id"), "ts": e.get("t") or time.time()}
+                        if p.get("sub"):              # a sub-agent's (under Task/Agent); parent: the tool_use that launched it
+                            step["sub"] = True
+                            if p.get("parent"):
+                                step["parent"] = p["parent"]
                         if step_path(inp):
                             step["path"] = step_path(inp)
                         inputs[p.get("id")] = inp
+                        if p.get("name") == "TodoWrite" and not p.get("sub"):   # the lead's latest list replaces the one before
+                            r["todos"] = todo_list(inp.get("todos"), "content")
                         d, f = tool_detail(p.get("name"), inp)
                         r["steps"].append(give_detail(r, step, d, f) if f == "diff" else step)   # an edit's diff is known now
+                    elif m == "claude/thinking":       # counted, never shown: ≈ 4 characters a token
+                        r["thinking"] = r.get("thinking", 0) + (p.get("chars") or 0) // 4
                     elif m == "claude/tool_result":
                         for s in r["steps"]:
                             if s.get("tool") == p.get("id"):

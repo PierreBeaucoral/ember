@@ -8,6 +8,8 @@ turn/start with sandboxPolicy (a turn in the other mode) records it as the threa
 --no-sandbox-policy refuses it (a Codex without the field).
 A line "@write <path>: <text>" writes <text> (\\n = newline) to <path> under
 the thread's cwd first, as a fileChange item: real edits for workflow tests.
+Text with "todos" sends turn/plan/updated (PLAN) and a reasoning item (item/started, then
+item/completed with REASONING as its summary: counted by Ember, never shown).
 During a turn it sends thread/tokenUsage/updated (the turn's one request; inputTokens includes
 cachedInputTokens) and account/rateLimits/updated (RATE_LIMITS, no threadId: every listener hears it).
 FAKE_CODEX_STORE=<file> keeps the threads there like Codex's rollouts: a process that
@@ -36,6 +38,9 @@ TOKEN_USAGE = {"last": LAST, "total": dict(LAST), "modelContextWindow": 258400} 
 RATE_LIMITS = {"planType": "plus", "rateLimitReachedType": None, "credits": None,
                "primary": {"usedPercent": 60, "windowDurationMins": 300, "resetsAt": 4102444800},
                "secondary": {"usedPercent": 20, "windowDurationMins": 10080, "resetsAt": 4102444800}}
+PLAN = [{"step": "Read the code", "status": "completed"},        # turn/plan/updated's plan, as Codex words the statuses
+        {"step": "Edit server.py", "status": "inProgress"}, {"step": "Run the tests", "status": "pending"}]
+REASONING = "The plan looks clear. " * 16                            # a reasoning item's summary (352 characters: ≈ 88 tokens)
 
 
 def send(msg):
@@ -111,6 +116,11 @@ def run_turn(tid, turn, text):
                    "changes": [{"path": path.strip(), "kind": "update"}]})
         turn["items"].append({"type": "fileChange", "id": "f-" + path, "status": "completed",
                               "changes": [{"path": path.strip(), "kind": "update"}]})
+    if "todos" in text:                         # its plan, and a reasoning item (the summary is all Codex shows)
+        note("turn/plan/updated", threadId=tid, turnId=turn["id"], explanation=None, plan=PLAN)
+        note("item/started", threadId=tid, turnId=turn["id"], item={"type": "reasoning", "id": "r1", "summary": None})
+        note("item/completed", threadId=tid, turnId=turn["id"],
+             item={"type": "reasoning", "id": "r1", "summary": [{"type": "summary_text", "text": REASONING}], "status": "completed"})
     reply = "echo: " + text
     note("item/agentMessage/delta", threadId=tid, turnId=turn["id"], itemId="m1", delta=reply)
     note("thread/tokenUsage/updated", threadId=tid, turnId=turn["id"], tokenUsage=TOKEN_USAGE)

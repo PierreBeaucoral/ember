@@ -716,6 +716,113 @@ def test_an_opencode_run_reports_live_usage(agents):
     assert pub["ctx"]["context"] > 0 and pub["limit"] is None
 
 
+def fake_claude(agents, monkeypatch):
+    """The stream-json stand-in for Claude Code, in the tests' own home and config: never the person's."""
+    import claude_client
+    home = agents.parent
+    monkeypatch.setattr(srv, "CLAUDE_ROOT", home / "claude-root")
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")],
+                        env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "claude-root"))))
+    monkeypatch.setattr(srv, "SERVER_PORT", 1)
+
+
+def test_a_claude_run_keeps_its_to_do_list_counts_its_thinking_and_knows_a_sub_agents_parent(agents, monkeypatch):
+    """Claude Code's TodoWrite tool_use (input.todos) is the run's latest to-do list (run_public's todos); each
+    thinking block of the lead's is ≈ 4 characters a token, and never its text (thinking); a sub-agent's
+    tool_use carries parent_tool_use_id, kept on its step (parent) so the page nests it under its Task."""
+    import fake_claude_headless as fake
+    fake_claude(agents, monkeypatch)
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "claude", "todos: plan the work", model="haiku", mode="edit")
+    wait_runs(t["id"], 1)
+    pub = srv.run_public(srv.RUNS[a["id"]])
+    assert pub["status"] == "done", pub.get("error")
+    assert pub["todos"] == [{"text": x["content"], "status": x["status"]} for x in fake.TODOS]
+    assert pub["thinking"] == len(fake.THINKING) // 4 and fake.THINKING[:20] not in json.dumps(pub)
+    todo = next(s for s in pub["steps"] if s["kind"] == "TodoWrite")
+    spawn = next(s for s in pub["steps"] if s["kind"] == "Agent")
+    (sub,) = [s for s in pub["steps"] if s.get("sub")]
+    assert todo["status"] == "completed" and todo["tool"] == "toolu_t"      # a step like any tool call
+    assert spawn["tool"] == "toolu_b" and "sub" not in spawn and "parent" not in spawn
+    assert {k: v for k, v in sub.items() if k != "ts"} == {"kind": "Grep", "text": "Grep: def run_", "status": "started",
+                                                           "sub": True, "parent": "toolu_b", "tool": "toolu_s2"}
+    reply = next(e for e in srv.thread_read(t["id"]) if e["kind"] == "reply")
+    assert next(s for s in reply["steps"] if s.get("sub"))["parent"] == "toolu_b"    # the thread keeps it too
+    srv.CLAUDE_RUNS.close()
+
+
+def test_a_codex_run_keeps_its_plan_and_counts_its_reasoning(agents):
+    """Codex's turn/plan/updated (plan[].step; inProgress) is the run's latest to-do list; each completed
+    reasoning item is ≈ 4 characters a token of whatever text it carries, never shown, and not a step."""
+    import fake_codex as fake
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "codex", "todos: plan the work", model="gpt-x")
+    wait_runs(t["id"], 1)
+    pub = srv.run_public(srv.RUNS[a["id"]])
+    assert pub["status"] == "done", pub.get("error")
+    assert pub["todos"] == [{"text": "Read the code", "status": "completed"},
+                            {"text": "Edit server.py", "status": "in_progress"}, {"text": "Run the tests", "status": "pending"}]
+    assert pub["thinking"] == len(fake.REASONING) // 4 and fake.REASONING[:20] not in pub["result"]
+    assert pub["steps"] == []
+
+
+def test_an_opencode_run_keeps_its_to_do_list(agents):
+    """OpenCode's todo.updated (todos[].content) is the run's latest to-do list; a cancelled item stays, said so."""
+    import fake_opencode as fake
+    t = srv.task_put({"cwd": str(agents), "brief": "x"})
+    a = srv.start_run(t["id"], "opencode", "todos: plan the work", model="opencode/big-pickle")
+    wait_runs(t["id"], 1)
+    pub = srv.run_public(srv.RUNS[a["id"]])
+    assert pub["status"] == "done", pub.get("error")
+    assert pub["todos"] == [{"text": x["content"], "status": x["status"]} for x in fake.TODOS]
+    assert pub["todos"][-1]["status"] == "cancelled" and pub["thinking"] is None
+
+
+def test_to_do_lists_and_reasoning_survive_the_shapes_an_agent_may_send(monkeypatch):
+    """run_follow on fixed streams: a TodoWrite input that comes as JSON text is read, and one that is not
+    JSON leaves no list; a sub-agent's list is not the agent's; a Codex reasoning item is counted from a text
+    summary, from blocks, from its content, as zero tokens with no text at all, and not before it completes."""
+    monkeypatch.setattr(srv, "thread_add", lambda *a, **k: None)
+
+    def follow(agent, events):
+        events = [dict(e, seq=i + 1) for i, e in enumerate(events)]
+        stream = type("Stream", (), {"events_since": lambda self, since, **_: {
+            "seq": len(events), "events": [e for e in events if e["seq"] > since]}})()
+        monkeypatch.setattr(srv, "codex" if agent == "codex" else "claude_runs", lambda: stream)
+        r = {"id": "r1", "task": "0" * 12, "agent": agent, "model": "", "where": None, "mode": "read", "by": "you",
+             "status": "running", "started": 100.0, "live": "", "steps": [], "handle": "h", "session": "s",
+             "seq0": 0, "cwd": "/x", "result": None, "error": None}
+        srv.run_follow(r)
+        return r
+
+    def todo(tid, inp, **more):
+        return {"method": "claude/tool", "params": dict({"id": tid, "name": "TodoWrite", "brief": "todos", "input": inp}, **more), "t": 1.0}
+    done = {"method": "claude/done", "params": {"result": "ok"}, "t": 2.0}
+    r = follow("claude", [todo("t1", '{"todos": [{"content": "Read", "status": "completed"}, 7]}'),
+                          todo("t9", {"todos": [{"content": "The critic's own plan", "status": "pending"}]}, sub=True),
+                          {"method": "claude/thinking", "params": {"chars": 99}, "t": 1.5},
+                          {"method": "claude/thinking", "params": {"chars": 2}, "t": 1.6}, done])
+    assert r["todos"] == [{"text": "Read", "status": "completed"}]     # JSON text as the input; an item that is no object;
+    assert [s["kind"] for s in r["steps"]] == ["TodoWrite", "TodoWrite"]   # a sub-agent's list is not the agent's
+    assert r["thinking"] == 24                                           # 99 // 4 + 2 // 4: per block
+    assert follow("claude", [todo("t1", "not json"), done])["todos"] == []
+    assert follow("claude", [todo("t1", None), done])["todos"] == []
+
+    def reasoning(**item):
+        return {"method": "item/completed", "params": {"item": dict({"type": "reasoning", "id": "r"}, **item)}, "t": 1.0}
+    r = follow("codex", [
+        {"method": "turn/plan/updated", "params": {"plan": [{"step": "right", "status": "pending"}]}, "t": 0.4},
+        {"method": "turn/plan/updated", "params": {"turnId": "other", "plan": [{"step": "wrong", "status": "pending"}]}, "t": 0.4},
+        {"method": "item/started", "params": {"item": {"type": "reasoning", "id": "r0", "summary": "x" * 400}}, "t": 0.5},
+        reasoning(summary="a" * 400),                                      # a text summary: 100 tokens
+        reasoning(summary=[{"type": "summary_text", "text": "b" * 200}]),  # blocks: 50
+        reasoning(content=[{"type": "reasoning_text", "text": "c" * 40}]), # its content: 10
+        reasoning(summary=None),                                           # nothing to read: zero tokens
+        {"method": "turn/completed", "params": {"turn": {"items": [{"type": "agentMessage", "text": "done"}]}}, "t": 2.0}])
+    assert r["thinking"] == 160 and r["steps"] == []          # the one that never completed counts for nothing
+    assert r["todos"] == [{"text": "right", "status": "pending"}]
+
+
 def test_terminals_get_embers_tools_when_ember_serves(monkeypatch, tmp_path):
     seen = {}
 
@@ -897,3 +1004,11 @@ def test_apply_refuses_a_folder_that_is_not_an_ember_worktree(agents):
     with pytest.raises(ValueError, match="not a worktree Ember made"):
         srv.worktree_discard(t["id"], "r9")
     assert repo.exists()
+
+
+def test_todo_list_preserves_text_and_only_accepts_known_statuses():
+    text = "long plan " * 30
+    assert srv.todo_list([{"step": text, "status": "inProgress"},
+                          {"step": "invalid", "status": "unknown"},
+                          {"step": "missing"}], "step", {"inProgress": "in_progress"}) == [
+                              {"text": text, "status": "in_progress"}]

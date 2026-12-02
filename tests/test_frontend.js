@@ -528,6 +528,50 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("ctx: nothing", fmtCtx(0), "0");
 }
 
+/* ---------------- a running card: sub-agent rows by parent id, the pinned to-do list ---------------- */
+{
+  // cvStep builds the rows; what cvRows decides is which row nests under which
+  const { CV_IC } = (0, eval)(slice("const cvSvg = d =>", "// a run's status as the shared .stat") + ";({CV_IC})");
+  const { esc, baseName, joinPath } = (0, eval)(slice("const esc = s =>", "/* ---------- keyboard ----") + "\n({esc, baseName, joinPath})");
+  const { cvStep, cvRows, cvTodo } = (0, eval)("(function(esc, baseName, joinPath, CV_IC, cvAbs){" +
+    slice("const CV_VERB = {", "// a running card's elapsed time") + "; return {cvStep, cvRows, cvTodo};})")(
+      esc, baseName, joinPath, CV_IC, f => f);
+  const row = (s, ...inner) => cvStep(s, false, "/w", inner.length ? `<ul class="cvsteps sub">${inner.join("")}</ul>` : "");
+  const list = (...rows) => `<ul class="cvsteps">${rows.join("")}</ul>`;
+  const ls = {kind: "bash", text: "ran ls", status: "completed"},
+        A = {kind: "Task", text: "Task: review the server", tool: "ta", status: "completed"},
+        B = {kind: "Agent", text: "Agent: map the page", tool: "tb", status: "started"},
+        sub = (parent, text) => ({kind: "read", text, status: "completed", sub: true, parent});
+  eq("rows: each sub-agent's steps under its own Task by parent id, interleaved or not, wherever the Task is",
+     cvRows([ls, A, B, sub("tb", "read: index.html"), sub("ta", "read: server.py"), sub("ta", "read: tests"), sub("tb", "read: a.js")], false, "/w"),
+     list(row(ls), row(A, row(sub("ta", "read: server.py")), row(sub("ta", "read: tests"))),
+          row(B, row(sub("tb", "read: index.html")), row(sub("tb", "read: a.js")))));
+  eq("rows: a Task that comes after its sub-agent's steps still gets them",
+     cvRows([sub("tb", "read: index.html"), B], false, "/w"), list(row(B, row(sub("tb", "read: index.html")))));
+  eq("rows: a step whose parent is not in the list stays flat",
+     cvRows([B, sub("gone", "read: a.md")], false, "/w"), list(row(B), row(sub("gone", "read: a.md"))));
+  const old = text => ({kind: "read", text, status: "completed", sub: true});      // a run from before parent ids
+  eq("rows: without a parent id, the sub steps right after their Task nest by order",
+     cvRows([ls, A, old("read: x"), old("read: y"), ls], false, "/w"), list(row(ls), row(A, row(old("read: x")), row(old("read: y"))), row(ls)));
+  eq("rows: a list cut mid-group stays flat", cvRows([old("read: x"), old("read: y")], false, "/w"), list(row(old("read: x")), row(old("read: y"))));
+
+  const t = (text, status) => ({text, status});
+  const item = (cls, mark, text) => `<li class="${cls}"><i aria-hidden="true">${mark}</i><span>${text}</span></li>`;
+  const todo = (head, ...items) => `<ul class="cvtodo"><li class="cvth">${head}</li>${items.join("")}</ul>`;
+  eq("todo: nothing to pin", cvTodo({}) + cvTodo({todos: []}), "");
+  eq("todo: done count and a mark per item; the one in progress marked",
+     cvTodo({todos: [t("Read the code", "completed"), t("Edit <server.py>", "in_progress"), t("Run the tests", "pending")]}),
+     todo("To-do · 1 of 3 done", item("done", "✓", "Read the code"), item("now", "•", "Edit &lt;server.py&gt;"), item("", "", "Run the tests")));
+  const twelve = Array.from({length: 12}, (_, i) => t("Step " + (i + 1), i < 11 ? "completed" : "in_progress"));
+  const long = cvTodo({todos: twelve});
+  report("todo: at most 8 items, then +n more, around the one in progress",
+         long.split("<i ").length - 1 === 8 && long.includes("+4 more") && long.includes("<span>Step 12</span>")
+         && long.includes("<span>Step 5</span>") && !long.includes("<span>Step 4</span>"), long);
+  report("todo: all done: the first 8", cvTodo({todos: twelve.map(x => t(x.text, "completed"))}).includes("<span>Step 1</span>"));
+  eq("todo: a cancelled item is done and says so", cvTodo({todos: [t("Old plan", "cancelled"), t("Run the tests", "pending")]}),
+     todo("To-do · 1 of 2 done", item("done", "✓", "Old plan<em>cancelled</em>"), item("", "", "Run the tests")));
+}
+
 /* ---------------- hook events: "now doing" per project ---------------- */
 {
   const { applyEvents, nowMap, projectForCwd } = (0, eval)(
