@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (2.5.1)
+
+- **Review from Files › Output folder.** A PDF or figure previewed there (or in Files) now has its own Review button in the screen header; before, it only existed in the hidden side pane.
+- **CI: the browser job stops after 20 minutes.** A stuck browser install on the v2.5.0 tag would otherwise have hung for up to 6 hours.
+
 ## 2.5.0 (2026-12-02): long runs you can follow, limits you can wait out
 
 - **The conversation stays still while an agent writes.** Ember patches the conversation in place

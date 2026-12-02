@@ -646,7 +646,8 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
 {
   const btn = {style: {display: "none"}}, files = {style: {display: "none"}};
   const fake = {style: {}, removeAttribute(){}, classList: {toggle(){}, remove(){}, add(){}}};
-  const $ = s => s === "#vizReview" ? btn : s === "#filesview" ? files : fake;
+  const fxb = {hidden: true}, viz = {style: {display: "none"}};
+  const $ = s => s === "#vizReview" ? btn : s === "#filesview" ? files : s === "#fxReview" ? fxb : s === "#vizview" ? viz : fake;
   const IMG_URL = /\.(png|jpe?g|gif|webp|svg)(&|$)/i;
   const previewWrap = () => null, previewImg = () => fake;
   const api = (0, eval)("(function($, IMG_URL, previewWrap, previewImg){"
@@ -658,6 +659,12 @@ eq("re-activating the same tab does not reload", app.loaded.length, before);
   eq("…but the button follows the tab in front (Viz)", btn.style.display, "none");
   files.style.display = "flex"; api.syncReviewBtn();
   eq("Files in front: the button shows", btn.style.display, "");
+  eq("…and so does the Files screen's own button", fxb.hidden, false);
+  files.style.display = "none"; api.syncReviewBtn();
+  eq("neither pane in front (Knowledge graph): the screen button hides", fxb.hidden, true);
+  viz.style.display = "flex"; api.setPreview("#vizframe", "#vizpdf", url("/u/p/o.pdf"), true, false);
+  eq("Output folder in front: the screen button shows", fxb.hidden, false);
+  files.style.display = "flex"; viz.style.display = "none";
   api.setPreview("#fsframe", "#fspdf", url("/u/p/fig one.png"), false, false);
   eq("an image path survives the URL round trip", api.REVIEWABLE["#fsframe"], "/u/p/fig one.png");
   api.setPreview("#fsframe", "#fspdf", url("/u/p/notes.md"), false, false);

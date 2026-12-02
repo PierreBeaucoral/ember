@@ -3287,6 +3287,8 @@
        while this screen shows, fxSync() moves them in here, and puts them back in #cell-viz after. -->
   <section id="scr-files" class="screen-host" aria-labelledby="fxClaim">
     <header class="fx-top"><div class="fx-ttl"><h2 id="fxClaim">Files</h2><p id="fxMeta"></p></div>
+      <button class="copy" id="fxReview" hidden style="margin-left:auto"
+              title="open this figure or PDF in Output review: point at parts of it and write what should change">Review</button>
       <div class="fx-tabs" role="tablist" aria-label="What Files shows">
         <button role="tab" id="fxv-files" data-fxv="files" aria-controls="fxFiles">Files</button>
         <button role="tab" id="fxv-output" data-fxv="output" aria-controls="fxOutput">Output folder</button>
@@ -6948,7 +6950,10 @@ function previewImg(wrap){
 const REVIEWABLE = {};
 function syncReviewBtn(){
   const files = $("#filesview").style.display !== "none";
-  $("#vizReview").style.display = REVIEWABLE[files ? "#fsframe" : "#vizframe"] ? "" : "none";
+  const path = REVIEWABLE[files ? "#fsframe" : "#vizframe"];
+  $("#vizReview").style.display = path ? "" : "none";
+  // Tasks › Files has its own button (the pane header is hidden there); none on the Knowledge graph sub-tab (2026-12-02)
+  $("#fxReview").hidden = !(path && (files || $("#vizview").style.display !== "none"));
 }
 function setPreview(frameSel, pdfSel, url, isPdf, dark){
   const fr = $(frameSel), pd = $(pdfSel);
@@ -7433,6 +7438,7 @@ async function rvSend(){
   openTerm("claude", {cwd, prompt, label: "claude · figure feedback"});
 }
 
+$("#fxReview").onclick = () => $("#vizReview").onclick();   // same handler, from Tasks › Files (2026-12-02)
 $("#vizReview").onclick = () => {
   const files = $("#filesview").style.display !== "none";
   const path = REVIEWABLE[files ? "#fsframe" : "#vizframe"];
@@ -15208,6 +15214,7 @@ function fxSub(name, quiet){
   $("#filesview").style.display = name === "files" ? "flex" : "none";
   $("#vizview").style.display = name === "output" ? "flex" : "none";
   if(name !== "files") fxUndock();
+  syncReviewBtn();
   if(name === "files" && !quiet) loadFs(fsPath);
   if(name === "output") refreshViz();
   fxRender();

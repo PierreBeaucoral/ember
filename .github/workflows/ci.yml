@@ -51,6 +51,7 @@ jobs:
   # claude: review saves, Home refreshes, plan ticks (tests/test_browser.py)
   browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 20                # a stuck playwright install hung 25+ min on v2.5.0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
