@@ -3060,7 +3060,9 @@ def caller_sig(task_id, caller):
     return hmac.new(_CALLER_KEY, f"{task_id}|{caller}".encode(), hashlib.sha256).hexdigest()
 RUNS = {}                                  # run id -> live state (this server's lifetime)
 RUNS_COND = threading.Condition()
-RUNS_SEQ = [0]                             # bumped on every thread or run change: long polls wake
+RUNS_SEQ = [0]                             # shared clock for thread and run changes
+RUNS_TASK_SEQ = {}                          # task id -> last change on that clock
+RUNS_ALL_SEQ = [0]                         # last change without a task, visible to every poll
 AGENT_RUN_LIMIT = 3                        # runs started by agents, at once
 RUN_AGENTS = ("claude", "codex", "opencode")
 CLAUDE_RUNS = None
@@ -3089,9 +3091,13 @@ def thread_file(task_id):
     return THREADS_DIR / f"{task_id}.jsonl"
 
 
-def runs_bump():
+def runs_bump(task=None):
     with RUNS_COND:
         RUNS_SEQ[0] += 1
+        if task is None:
+            RUNS_ALL_SEQ[0] = RUNS_SEQ[0]
+        else:
+            RUNS_TASK_SEQ[task] = RUNS_SEQ[0]
         RUNS_COND.notify_all()
 
 
@@ -3102,7 +3108,7 @@ def thread_add(task_id, entry):
     with RUNS_COND:
         with open(f, "a", encoding="utf-8") as h:
             h.write(json.dumps(entry) + "\n")
-    runs_bump()
+        runs_bump(task_id)
     return entry
 
 
@@ -3411,7 +3417,7 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
             if continue_run and (not council or replaces) else None)
     if continue_run and replaces and prev is None:
         raise ValueError("the waiting run's original session is unavailable")
-    rid = uuid.uuid4().hex[:10]
+    rid = uuid.uuid4().hex[:12]
     r = {"id": rid, "task": task_id, "agent": agent, "model": model, "where": run_where(agent, model, cwd),
          "mode": mode, "by": by, "council": council, "role": role, "status": "running", "started": time.time(),
          "ended": None, "result": None, "error": None, "live": "", "steps": [], "session": prev and prev["session"],
@@ -3626,12 +3632,13 @@ def run_launch(r):
     r.pop("launching", None)
     if r.pop("stop_asked", None):           # Stop came while the agent was starting: now it has a handle
         stop_run(r["id"])
-    runs_bump()
+    runs_bump(r["task"])
 
 
-# characters kept: one step's detail, all steps of one run.
-# ponytail: details ride in every /api/thread poll (whole thread); a lazy /api/run/step if threads get long
-STEP_DETAIL, RUN_DETAIL = 8_000, 24_000
+STEP_DETAIL = 8_000                        # characters in one step
+# ponytail: cap each run's file and scan it on demand. Tasks can only be archived;
+# their details stay with the thread. Manual deletion has no orphan sweep.
+RUN_DETAIL_BYTES = 4 * 1024 * 1024
 
 
 def clip(text, n=STEP_DETAIL):
@@ -3646,15 +3653,52 @@ def udiff(old, new):
                                                lineterm="", n=2))[2:])
 
 
+def stepdetail_file(run_id):
+    if not re.fullmatch(r"[0-9a-f]{12}", run_id):
+        raise ValueError("bad run id")
+    return APP_DIR / "stepdetail" / f"{run_id}.jsonl"
+
+
+def stepdetail_rows(run_id):
+    with stepdetail_file(run_id).open(encoding="utf-8") as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue                     # a line cut by a crash
+
+
+def stepdetail_read(run_id, n):
+    for row in stepdetail_rows(run_id):
+        if row["n"] == n:
+            return {"detail": row["detail"], "fmt": row["fmt"]}
+    raise FileNotFoundError("no such step detail")
+
+
 def give_detail(r, step, text, fmt=""):
-    """Attach a bounded detail to a step while the run's details stay under RUN_DETAIL."""
+    """Keep the text out of the thread and expose it only after the write succeeds."""
     d = clip(text)
-    if d and r.get("_detail", 0) + len(d) <= RUN_DETAIL:
-        r["_detail"] = r.get("_detail", 0) + len(d)
-        step["detail"] = d
-        if fmt:
-            step["fmt"] = fmt
-    return step
+    if not d:
+        return
+    path = stepdetail_file(r["id"])
+    line = (json.dumps({"n": step["n"], "fmt": fmt, "detail": d}, ensure_ascii=False) + "\n").encode(
+        "utf-8", errors="backslashreplace")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("ab") as f:
+            if f.tell() + len(line) > RUN_DETAIL_BYTES:
+                return
+            f.write(line)
+    except OSError as e:
+        LOG.warning("step detail of run %s not recorded: %s", r["id"], e)
+        return
+    step["has"] = True
+
+
+def run_step(r, step, text="", fmt=""):
+    r["_step_n"] = step["n"] = r.get("_step_n", 0) + 1
+    give_detail(r, step, text, fmt)
+    r["steps"].append(step)
 
 
 def tool_detail(tool, inp, out="", diff=""):
@@ -3747,16 +3791,15 @@ def run_follow(r):
                             out = it.get("aggregatedOutput") or ""
                             if it.get("exitCode") not in (None, 0):
                                 out += f"\n[exit {it['exitCode']}]"
-                            r["steps"].append(give_detail(r, {"kind": "command", "text": f"ran {it.get('command')}",
-                                                              "status": it.get("status"), **times},
-                                                          f"$ {it.get('command')}\n{out}".strip()))
+                            run_step(r, {"kind": "command", "text": f"ran {it.get('command')}",
+                                         "status": it.get("status"), **times}, f"$ {it.get('command')}\n{out}".strip())
                         elif it.get("type") == "fileChange":
                             ch = [x for x in it.get("changes") or [] if isinstance(x, dict)]
                             # text stays "a, b": export_runs splits it to list the files
                             st = {"kind": "files", "text": ", ".join(x.get("path", "") for x in ch),
                                   "status": it.get("status"), "paths": [x.get("path", "") for x in ch], **times}
-                            r["steps"].append(give_detail(r, st, "\n".join(
-                                f"@@ {x.get('path')} @@\n{x.get('diff')}" for x in ch if x.get("diff")), "diff"))
+                            run_step(r, st, "\n".join(
+                                f"@@ {x.get('path')} @@\n{x.get('diff')}" for x in ch if x.get("diff")), "diff")
                         elif it.get("type") == "reasoning":     # counted, never shown: ≈ 4 characters a token
                             r["thinking"] = r.get("thinking", 0) + len(item_chars(it)) // 4
                     elif e["method"] == "turn/plan/updated" and p.get("turnId") in (r.get("turn"), None):
@@ -3788,7 +3831,8 @@ def run_follow(r):
                         _codex_usage.update(t=time.time(), v=codex_limits_view(rl))   # what the Usage pane reads
                     elif e["method"] == "ember/disconnected":
                         return run_end(r, "failed", error="Codex stopped")
-                runs_bump()
+                if d["events"]:
+                    runs_bump(r["task"])
         elif r["agent"] == "opencode":
             c, since = opencode(), r["seq0"]
             while r["status"] == "running":
@@ -3825,8 +3869,8 @@ def run_follow(r):
                             if step_path(inp):
                                 step["path"] = step_path(inp)
                             out = st.get("output") or st.get("error") or md.get("output") or ""
-                            r["steps"].append(give_detail(r, step, *tool_detail(
-                                part.get("tool"), inp, out if isinstance(out, str) else "", md.get("diff") or "")))
+                            run_step(r, step, *tool_detail(
+                                part.get("tool"), inp, out if isinstance(out, str) else "", md.get("diff") or ""))
                     elif e["method"] == "todo.updated":      # its latest list replaces the one before ("cancelled" stays)
                         r["todos"] = todo_list(p.get("todos"), "content")
                     elif e["method"] == "session.error":
@@ -3842,7 +3886,8 @@ def run_follow(r):
                         return run_end(r, "failed" if r["error"] else "done", result=last, error=r["error"])
                     elif e["method"] == "ember/disconnected":
                         return run_end(r, "failed", error="OpenCode stopped")
-                runs_bump()
+                if d["events"]:
+                    runs_bump(r["task"])
         else:
             cr, since = claude_runs(), 0
             inputs = {}                     # tool id -> its input, for the output that comes later
@@ -3870,8 +3915,8 @@ def run_follow(r):
                         inputs[p.get("id")] = inp
                         if p.get("name") == "TodoWrite" and not p.get("sub"):   # the lead's latest list replaces the one before
                             r["todos"] = todo_list(inp.get("todos"), "content")
-                        d, f = tool_detail(p.get("name"), inp)
-                        r["steps"].append(give_detail(r, step, d, f) if f == "diff" else step)   # an edit's diff is known now
+                        detail, fmt = tool_detail(p.get("name"), inp)
+                        run_step(r, step, detail if fmt == "diff" else "", fmt)   # an edit's diff is known now
                     elif m == "claude/thinking":       # counted, never shown: ≈ 4 characters a token
                         r["thinking"] = r.get("thinking", 0) + (p.get("chars") or 0) // 4
                     elif m == "claude/tool_result":
@@ -3879,9 +3924,9 @@ def run_follow(r):
                             if s.get("tool") == p.get("id"):
                                 s["status"] = "completed" if p.get("ok") else "error"
                                 s["done"] = e.get("t") or time.time()
-                                if "detail" not in s:       # a command or search: now with its output
-                                    d, f = tool_detail(s.get("kind"), inputs.get(p.get("id")), p.get("text") or "")
-                                    give_detail(r, s, d, f)
+                                if not s.get("has"):        # a command or search: now with its output
+                                    detail, fmt = tool_detail(s.get("kind"), inputs.get(p.get("id")), p.get("text") or "")
+                                    give_detail(r, s, detail, fmt)
                     elif m == "claude/usage":       # live: one API message; its context is the latest
                         old = r.get("ctx") or {}
                         r["ctx"] = {"context": p["context"], "output": old.get("output", 0) + p["output"],
@@ -3903,7 +3948,8 @@ def run_follow(r):
                         if r.get("restored") and not r.get("wait_resume") and not r["steps"] and not r["live"]:
                             return run_fresh(r, f"Claude Code exited ({p.get('code')})")
                         return run_end(r, "failed", error=f"Claude Code exited ({p.get('code')}): {p.get('stderr_tail') or ''}"[:400])
-                runs_bump()
+                if d["events"]:
+                    runs_bump(r["task"])
     except Exception as e:
         run_end(r, "failed", error=f"{type(e).__name__}: {e}")
 
@@ -4057,7 +4103,7 @@ def finish_wait(task_id, rid, action, agent=None, model=None):
             timer.cancel()
         if old:
             old["wait_end"] = how
-            runs_bump()
+            runs_bump(task_id)
         if action == "cancel":
             if old:
                 council_changeset(old)
@@ -4105,7 +4151,7 @@ def run_end(r, status, result=None, error=None):
     try:
         thread_add(r["task"], {"kind": "reply", "run": r["id"], "agent": r["agent"], "model": r["model"],
                                "where": r["where"], "status": status, "text": r["result"], "error": error,
-                               "steps": r["steps"][-200:], "usage": r.get("usage"), "ctx": r.get("ctx"),
+                               "steps": r["steps"], "usage": r.get("usage"), "ctx": r.get("ctx"),
                                "todos": r.get("todos"), "ran_model": run_ran_model(r),
                                "elapsed": round(r["ended"] - r["started"], 1), **({"wait": wait} if wait else {})})
     except Exception:                       # the queue must never stay busy because a write failed
@@ -4215,7 +4261,7 @@ def run_drop_asks(r):
 def run_asks(task_id):
     """Approvals waiting in this task's runs (Codex and OpenCode ask; headless
     Claude cannot, so its refused tools show as errors in its steps)."""
-    sess = {r["session"]: r["id"] for r in RUNS.values() if r["task"] == task_id and r.get("session")}
+    sess = {r["session"]: r["id"] for r in list(RUNS.values()) if r["task"] == task_id and r.get("session")}
     out = []
     if CODEX:
         out += [dict(a, run=sess[a["threadId"]], agent="codex") for a in list(CODEX.pending.values())
@@ -4226,16 +4272,27 @@ def run_asks(task_id):
     return out
 
 
-def thread_view(task_id, since=0, wait=0):
+def thread_view(task_id, since=0, wait=0, have=None):
     """GET /api/thread: the log, the live state of this task's runs, waiting approvals."""
+    thread_file(task_id)                    # validate before waiting
+    if have is not None and have < 0:
+        raise ValueError("bad entry count")
+    task_seq = lambda: max(RUNS_TASK_SEQ.get(task_id, 0), RUNS_ALL_SEQ[0])
     with RUNS_COND:
-        if wait and RUNS_SEQ[0] <= since:
-            RUNS_COND.wait(min(wait, 20))
-        seq = RUNS_SEQ[0]
-    return {"seq": seq, "entries": thread_read(task_id),
-            "runs": [run_public(r) for r in RUNS.values() if r["task"] == task_id],
-            "asks": run_asks(task_id), "paused": task_paused(task_id),
-            "queued": [dict(x, text=x["text"][:200]) for x in TURNS.get(task_id, [])]}
+        if wait > 0:
+            RUNS_COND.wait_for(lambda: task_seq() != since, min(wait, 20))
+        seq = task_seq()
+    entries = thread_read(task_id)
+    out = {"seq": seq, "entries": entries,
+           "runs": [run_public(r) for r in list(RUNS.values()) if r["task"] == task_id],
+           "asks": run_asks(task_id), "paused": task_paused(task_id),
+           "queued": [dict(x, text=x["text"][:200]) for x in TURNS.get(task_id, [])]}
+    if have is not None:
+        if have > len(entries):
+            have = 0
+            out["reset"] = True
+        out.update({"total": len(entries), "from": have, "entries": entries[have:]})
+    return out
 
 
 def task_paused(task_id):
@@ -4463,6 +4520,19 @@ def task_export(task_id, fmt):
     entries = thread_read(task_id)
     runs = export_runs(task_id, entries)
     if fmt == "json":
+        # A downloaded log still carries the detail needed to read it offline.
+        replies = {e["run"]: e for e in entries if e.get("kind") == "reply"}
+        for r in runs:
+            if not any(s.get("has") for s in r["steps"]):
+                continue
+            try:
+                details = {row["n"]: {"detail": row["detail"], "fmt": row["fmt"]}
+                           for row in stepdetail_rows(r["id"])}
+            except FileNotFoundError:
+                continue
+            r["steps"] = [dict(s, **details.get(s.get("n"), {})) for s in r["steps"]]
+            if r["id"] in replies:
+                replies[r["id"]]["steps"] = r["steps"]
         return (json.dumps({"exported": time.time(), "task": t, "entries": entries, "runs": runs},
                            indent=1, ensure_ascii=False).encode("utf-8"), "application/json")
     md = [f"# {t.get('title') or 'Task'}", "",
@@ -8917,8 +8987,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             if p == "/api/thread":
+                have = qs.get("have", [None])[0]
                 self._json(thread_view(qs.get("task", [""])[0], int(qs.get("since", ["0"])[0] or 0),
-                                       min(20.0, float(qs.get("wait", ["0"])[0] or 0))))
+                                       float(qs.get("wait", ["0"])[0] or 0), int(have) if have is not None else None))
+                return
+
+            if p == "/api/run/step":
+                self._json(stepdetail_read(qs.get("run", [""])[0], int(qs.get("n", [""])[0])))
                 return
 
             if p == "/api/local/models":               # desk · p6c: the Local models screen

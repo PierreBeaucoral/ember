@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -294,6 +295,115 @@ def test_one_message_to_two_agents_is_two_runs_in_one_thread(agents, http_server
     assert links == {"codex", "opencode"}                                               # Activity reads them back
     code, body = fetch(http_server + f"/api/thread?task={t['id']}", headers=TOK)
     assert code == 200 and len(json.loads(body)["runs"]) == 2
+
+
+def test_thread_wait_ignores_another_tasks_stream_but_hears_a_global_bump(agents):
+    a, b = [srv.task_put({"cwd": str(agents), "title": title})["id"] for title in ("A", "B")]
+    run = srv.start_run(a, "codex", "please run the checks", model="gpt-x")
+    session = run["session"]
+    a_seq, b_seq = (srv.thread_view(task)["seq"] for task in (a, b))
+
+    def stream():
+        with srv.RUNS_COND:    # the poll has entered its wait before the event is sent
+            srv.CODEX._event("item/agentMessage/delta", {"threadId": session, "delta": "Streaming"})
+        return srv.thread_view(a, a_seq, wait=1)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as work:
+            with srv.RUNS_COND:
+                updated = work.submit(stream)
+                start = time.monotonic()
+                polled = srv.thread_view(b, b_seq, wait=0.5)
+                elapsed = time.monotonic() - start
+            assert elapsed >= 0.48 and polled["seq"] == b_seq
+            assert updated.result()["runs"][0]["live"] == "Streaming"
+            with srv.RUNS_COND:
+                bumped = work.submit(srv.runs_bump)
+                polled = srv.thread_view(b, b_seq, wait=1)
+            bumped.result()
+            assert polled["seq"] > b_seq
+    finally:
+        srv.stop_run(run["id"])
+
+
+def test_thread_delta_and_reset(agents, http_server):
+    task = srv.task_put({"cwd": str(agents)})["id"]
+    path = http_server + f"/api/thread?task={task}"
+
+    def get(suffix=""):
+        code, body = fetch(path + suffix, headers=TOK)
+        assert code == 200
+        return json.loads(body)
+
+    first = srv.thread_add(task, {"kind": "message", "text": "first"})
+    seq = get()["seq"]
+    second = srv.thread_add(task, {"kind": "message", "text": "second"})
+    delta = get(f"&since={seq}&have=1")
+    assert delta["seq"] > seq
+    assert (delta["from"], delta["total"], delta["entries"]) == (1, 2, [second])
+    assert get("&have=2")["entries"] == []
+    assert get()["entries"] == [first, second]
+    assert "total" not in get()
+    srv.thread_file(task).write_text(json.dumps(first) + "\n", encoding="utf-8")
+    reset = get("&have=2")
+    assert (reset["reset"], reset["from"], reset["total"], reset["entries"]) == (True, 0, 1, [first])
+
+
+def test_step_detail_is_saved_with_the_reply_and_served_by_number(agents, http_server):
+    task = srv.task_put({"cwd": str(agents)})["id"]
+    run = srv.start_run(task, "codex", "please run the checks", model="gpt-x")
+    for _ in range(100):
+        asks = srv.run_asks(task)
+        if asks:
+            break
+        time.sleep(0.1)
+    assert asks
+    srv.CODEX.answer(asks[0]["id"], "accept")
+    r = wait_runs(task)[0]
+    for _ in range(100):
+        reply = next((e for e in srv.thread_read(task) if e["kind"] == "reply"), None)
+        if reply:
+            break
+        time.sleep(0.1)
+    assert reply
+    step = reply["steps"][0]
+    assert step["n"] == 1 and step["has"] is True and "detail" not in step
+    assert r["steps"][0] == step
+    row = {"n": 1, "detail": "$ make test", "fmt": ""}
+    detail_file = srv.APP_DIR / "stepdetail" / f"{run['id']}.jsonl"
+    assert json.loads(detail_file.read_text(encoding="utf-8")) == row
+    path = http_server + f"/api/run/step?run={run['id']}"
+    assert fetch(path + "&n=1")[0] == 401
+    code, body = fetch(path + "&n=1", headers=TOK)
+    assert code == 200 and json.loads(body) == {"detail": row["detail"], "fmt": ""}
+    assert fetch(path + "&n=2", headers=TOK)[0] == 404
+    code, body = fetch(http_server + f"/api/task/export?task={task}&format=json", headers=TOK)
+    assert code == 200
+    export = json.loads(body)
+    assert export["runs"][0]["steps"][0]["detail"] == row["detail"]
+    exported_reply = next(e for e in export["entries"] if e["kind"] == "reply")
+    assert exported_reply["steps"] == export["runs"][0]["steps"]
+
+
+def test_run_keeps_details_for_300_steps(agents):
+    run = {"id": "a" * 12, "steps": []}
+    for i in range(300):
+        srv.run_step(run, {"kind": "command"}, f"{i:03d}" + "x" * 4_997)
+    assert all(s["has"] and "detail" not in s for s in run["steps"])
+    assert [s["n"] for s in run["steps"]] == list(range(1, 301))
+    rows = [json.loads(line) for line in srv.stepdetail_file(run["id"]).read_text(encoding="utf-8").splitlines()]
+    assert rows == [{"n": i + 1, "fmt": "", "detail": f"{i:03d}" + "x" * 4_997} for i in range(300)]
+    assert srv.stepdetail_read(run["id"], 300)["detail"] == rows[-1]["detail"]
+
+
+def test_step_detail_refuses_an_invalid_run_id_before_opening_a_file(monkeypatch, http_server):
+    def unexpected_open(*args, **kwargs):
+        pytest.fail("an invalid run id reached file I/O")
+
+    monkeypatch.setattr(srv.Path, "open", unexpected_open)
+    for run in ("%2e%2e%2fother", "abc", "0123456789ag"):
+        code, _ = fetch(http_server + f"/api/run/step?run={run}&n=1", headers=TOK)
+        assert code in (400, 404)
 
 
 def test_a_follow_up_continues_the_same_agents_session(agents):
@@ -941,7 +1051,7 @@ def test_a_claude_run_keeps_its_to_do_list_counts_its_thinking_and_knows_a_sub_a
     (sub,) = [s for s in pub["steps"] if s.get("sub")]
     assert todo["status"] == "completed" and todo["tool"] == "toolu_t"      # a step like any tool call
     assert spawn["tool"] == "toolu_b" and "sub" not in spawn and "parent" not in spawn
-    assert {k: v for k, v in sub.items() if k != "ts"} == {"kind": "Grep", "text": "Grep: def run_", "status": "started",
+    assert {k: v for k, v in sub.items() if k not in ("ts", "n")} == {"kind": "Grep", "text": "Grep: def run_", "status": "started",
                                                            "sub": True, "parent": "toolu_b", "tool": "toolu_s2"}
     reply = next(e for e in srv.thread_read(t["id"]) if e["kind"] == "reply")
     assert next(s for s in reply["steps"] if s.get("sub"))["parent"] == "toolu_b"    # the thread keeps it too
