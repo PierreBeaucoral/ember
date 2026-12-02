@@ -184,11 +184,13 @@ def turn(flags, prompt, inbox):
             "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text[:6]}}})
     api("msg_z", [{"type": "text", "text": text}])
     # "limit-hit": the 5-hour window is full for an hour yet, else allowed
-    hit = "limit-hit" in prompt
+    fail = prompt.rstrip().endswith("wait-limit")
+    hit = "limit-hit" in prompt or fail
     out({"type": "rate_limit_event", "session_id": sid, "rate_limit_info": {
         "status": "rejected" if hit else "allowed", "resetsAt": int(time.time()) + 3600 if hit else RESETS_AT,
         "rateLimitType": "five_hour", "isUsingOverage": False}})
-    out({"type": "result", "subtype": "success", "is_error": False, "result": text, "duration_ms": 1234,
+    result = "You've hit your 5-hour limit · resets 6:40pm (Europe/Paris)" if fail else text
+    out({"type": "result", "subtype": "success", "is_error": fail, "result": result, "duration_ms": 1234,
          "num_turns": 1, "session_id": sid, "permission_denials": [], "total_cost_usd": 0.01,
          "usage": {"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": 0}})
 
