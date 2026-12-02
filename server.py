@@ -2683,6 +2683,8 @@ def task_put(body):
                 t[k] = str(f)
         if "archived" in body:
             t["archived"] = bool(body["archived"])
+        if body.get("touched"):                          # the person wrote to its session (tasks_view's order)
+            t["touched"] = time.time()
         if "roles" in body:                              # lead · reviewer · implementers, any agent and model each
             rb = body["roles"] or {}
             if not isinstance(rb, dict) or not isinstance(rb.get("implementers") or [], list):
@@ -2772,7 +2774,13 @@ def tasks_view():
         v["thread_chat"] = any(e.get("kind") == "message" for e in entries)
         v["review_ready"] = review_ready(t["id"], entries)
         v["redrawn"] = redrawn_outputs(t.get("worktree") or t["cwd"])
+        # the person's last word here (a message, steer or verdict; "touched" = one sent straight to the
+        # session), else its creation: newest first (2026-12-02)
+        # ponytail: typing in the session's own terminal tab does not move its task
+        v["touched"] = max([t.get("created") or 0, t.get("touched") or 0] + [e.get("ts") or 0 for e in entries
+                                                       if e.get("from") == "you" or e.get("by") == "you"])
         out.append(v)
+    out.sort(key=lambda v: -v["touched"])          # stable: ties keep the file's order
     return out
 
 

@@ -4130,3 +4130,15 @@ def test_a_finished_runs_live_record_leaves_the_details_to_its_reply():
     assert srv.run_public(r)["steps"] == [{"kind": "Bash", "text": "Bash: ls"}]
     r["status"] = "running"
     assert srv.run_public(r)["steps"][0]["detail"] == "$ ls\na"
+
+
+def test_the_task_you_last_wrote_in_comes_first(tasks_home):
+    old = srv.task_put({"cwd": str(tasks_home), "brief": "old"})
+    new = srv.task_put({"cwd": str(tasks_home), "brief": "new"})
+    assert [x["id"] for x in srv.tasks_view()] == [new["id"], old["id"]]       # no message yet: newest created
+    srv.thread_add(old["id"], {"kind": "message", "from": "you", "text": "hi"})
+    assert [x["id"] for x in srv.tasks_view()] == [old["id"], new["id"]]
+    srv.thread_add(new["id"], {"kind": "message", "from": "codex", "text": "an agent's reply"})
+    assert srv.tasks_view()[0]["id"] == old["id"]                               # only your own word moves it
+    srv.task_put({"id": new["id"], "touched": True})                          # a message straight to its session
+    assert srv.tasks_view()[0]["id"] == new["id"]

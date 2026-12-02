@@ -10518,6 +10518,7 @@ $("#tkcomposer").onsubmit = async ev => {
       await tkSendThread(text);
       $("#tktext").value = ""; cvChips();
       if(!tkThreadOn()){ await loadTasks(); await openTask(t.id, TK.inPane); }   // the first thread message: switch the view
+      else loadTasks();                                                           // it rises to the top of the list
     }catch(e){ toast("Not sent: " + e.message, {kind: "err"}); }
     finally{ $("#tksend").disabled = false; }
     return;
@@ -10559,6 +10560,8 @@ $("#tkcomposer").onsubmit = async ev => {
       TK.msgs.push({role: "user", text}); TK.sent = {task: t.id, ts: Date.now() / 1000}; renderTaskConv();
     }
     $("#tktext").value = ""; cvChips();
+    // a message straight to the session is not in the thread: mark the task so it rises to the top (2026-12-02)
+    api("/api/tasks", {id: t.id, touched: true}).then(loadTasks, () => {});
   }catch(e){ toast("Not sent: " + e.message, {kind: "err"}); }
   finally{ $("#tksend").disabled = false; }
 };
