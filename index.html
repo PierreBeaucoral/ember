@@ -10232,8 +10232,10 @@ async function openTask(id, inPane){
   // a task with a team thread shows it; an older single-agent task, its agent's session
   THR.th = null; THR.pick.clear();
   const gen = TK.gen, sig = TK.abort.signal;
-  try{ THR.th = await api(`/api/thread?task=${t.id}`, undefined, sig); }catch(e){}
+  let th;
+  try{ th = await api(`/api/thread?task=${t.id}`, undefined, sig); }catch(e){}
   if(gen !== TK.gen || sig.aborted) return;      // another chat or a Claude session opened meanwhile
+  THR.th = th || null;
   if(tkThreadOn()){
     renderTaskHead(); renderThread();
     tkFollowThread(gen, sig);
@@ -11201,12 +11203,14 @@ async function tkSendThread(text, t = TK.cur, to = tkTo(), m = parseMentions(tex
 }
 // follow the thread while it is on screen (one long poll, like the agents' own follows)
 async function tkFollowThread(gen, signal){
-  let since = 0;
+  let since = THR.th?.seq ?? null;
   while(gen === TK.gen && tkShown() && TK.cur){
+    const entries = THR.th?.entries || [];
     let d;
-    try{ d = await api(`/api/thread?task=${TK.cur.id}&since=${since}&wait=${since ? 15 : 0}`, undefined, signal); }
+    try{ d = await api(`/api/thread?task=${TK.cur.id}&since=${since ?? 0}&wait=${since === null ? 0 : 15}&have=${entries.length}`, undefined, signal); }
     catch(e){ if(e.name === "AbortError" || gen !== TK.gen) return; await new Promise(r => setTimeout(r, 3000)); continue; }
     if(gen !== TK.gen) return;
+    if(d.from && !d.reset) d.entries = entries.concat(d.entries);
     since = d.seq; THR.th = d;
     // a run ended: what changed on disk may have too (the change card, Review changes' count)
     const ended = (d.runs || []).filter(r => r.status !== "running").length;
@@ -11243,7 +11247,8 @@ const cvLive = s => s.status === "started" || s.status === "inProgress";
 // rich (the "Used N tools" list): a step with a file or a detail opens to show it: a command and its
 // output, a search and its results, an edit's diff; its file opens in the Files viewer.
 // inner: HTML after the row, under it (cvRows: a sub-agent's steps)
-function cvStep(s, rich, cwd, inner){
+const STEP_DETAILS = Object.create(null);
+function cvStep(s, rich, cwd, inner, run){
   const {v, ran, verb, t} = cvWords(s);
   const ic = ran ? CV_IC.play : /^(Read|Fetched)$/.test(v) ? CV_IC.file : /^(Edited|Wrote)$/.test(v) ? CV_IC.code : CV_IC.arrow;
   const st = s.status === "error" || s.status === "failed" ? " bad" : cvLive(s) ? " live" : "";
@@ -11251,11 +11256,14 @@ function cvStep(s, rich, cwd, inner){
     ? " " + (ran ? `<code>${esc(t)}</code>` : esc(t)) : ""}${st === " bad" ? ` <em>failed</em>` : ""}</span>`;
   const title = `title="${esc(s.text || "")}${st === " bad" ? " (failed)" : ""}"`;
   const paths = (s.paths || (s.path ? [s.path] : [])).filter(Boolean);
+  const key = rich && s.has && !s.detail ? `${run}:${s.n}` : "";
+  const saved = key && STEP_DETAILS[key], detail = saved || s;
   const body = rich ? (paths.length ? `<div class="cvfiles">${paths.map(f => `<button type="button" class="cvlink" data-file="${esc(cvAbs(f, cwd))}"
       title="open ${esc(f)}">${CV_IC.file}${esc(baseName(f))}</button>`).join("")}</div>` : "")
-    + (s.detail ? (s.fmt === "diff" ? cvDiff(s.detail) : `<pre>${esc(s.detail)}</pre>`) : "") : "";
+    + (detail.detail ? (detail.fmt === "diff" ? cvDiff(detail.detail) : `<pre>${esc(detail.detail)}</pre>`)
+      : key ? `<pre>${saved === false ? "Step detail unavailable" : "Loading…"}</pre>` : "") : "";
   const grp = inner ? " grp" : "";
-  return body ? `<li class="cvstep has${grp}${st}" ${title}><details><summary>${row}</summary>${body}</details>${inner || ""}</li>`
+  return body ? `<li class="cvstep has${grp}${st}" ${title}><details${key ? ` data-step="${esc(key)}"` : ""}><summary>${row}</summary>${body}</details>${inner || ""}</li>`
     : `<li class="cvstep${grp}${st}" ${title}>${row}${inner || ""}</li>`;
 }
 // the step that launches a sub-agent: Claude's Task / Agent tool
@@ -11265,16 +11273,16 @@ const cvSpawns = s => /^(task|agent)$/i.test(String(s.kind || ""));
 // before them (a list cut mid-group) they stay flat.
 // ponytail: the grouping is by order, not by parent id: parallel sub-agents interleave their steps after
 // the first Task, so they share one nest. Upgrade when steps carry the parent id.
-function cvRows(list, rich, cwd){
+function cvRows(list, rich, cwd, run){
   let h = "";
   for(let i = 0; i < list.length; i++){
     const s = list[i];
     if(cvSpawns(s) && list[i + 1] && list[i + 1].sub){
       let j = i + 1, sub = "";
-      while(j < list.length && list[j].sub) sub += cvStep(list[j++], rich, cwd);
-      h += cvStep(s, rich, cwd, `<ul class="cvsteps sub">${sub}</ul>`);
+      while(j < list.length && list[j].sub) sub += cvStep(list[j++], rich, cwd, "", run);
+      h += cvStep(s, rich, cwd, `<ul class="cvsteps sub">${sub}</ul>`, run);
       i = j - 1;
-    } else h += cvStep(s, rich, cwd);
+    } else h += cvStep(s, rich, cwd, "", run);
   }
   return `<ul class="cvsteps">${h}</ul>`;
 }
@@ -11365,7 +11373,7 @@ function runCard(e, r, rep, compact){
   const usage = (rep && rep.usage) || r.usage;
   const asks = (THR.th.asks || []).filter(a => a.run === e.run);
   const name = tkName(e.agent), meta = runMeta(e);
-  const rows = (list, rich) => cvRows(list, rich, e.cwd), on = st === "running" || st === "asking";
+  const rows = (list, rich) => cvRows(list, rich, e.cwd, e.run), on = st === "running" || st === "asking";
   const n = steps.length, more = [files.length ? files.length + " file" + (files.length === 1 ? "" : "s") : "",
     checks.length ? checks.length + " check" + (checks.length === 1 ? "" : "s") + " (reported)" : "", elapsed].filter(Boolean).join(" · ");
   return `<article class="run cvmsg${THR.pick.has(e.run) ? " on" : ""}${TEAM.only && TEAM.only !== e.agent + "|" + (e.model || "") ? " tkother" : ""}" id="run-${esc(e.run)}" data-run="${esc(e.run)}">
@@ -11545,6 +11553,16 @@ function threadHeadChips(){
   for(const a of (THR.th && THR.th.asks) || []) if(latest[a.agent]) latest[a.agent] = {...latest[a.agent], status: "asking"};
   return Object.values(latest).map(r => `<span class="pill ${r.status}" title="${esc(agentModelLabel(r.agent, r.model))}">${esc(tkName(r.agent, true))}${r.model ? " · " + esc(agentModelLabel(r.agent, r.model)) : ""} · ${RUN_STATUS[r.status] || r.status}</span>`).join("");
 }
+// toggle does not bubble. Render from the cache so the next morph keeps the detail.
+$("#tkconv").addEventListener("toggle", async ev => {
+  const key = ev.target.dataset?.step;
+  if(!ev.target.open || !key || STEP_DETAILS[key] || STEP_DETAILS[key] === null) return;
+  const [run, n] = key.split(":");
+  STEP_DETAILS[key] = null;             // another open can happen while this request is in flight
+  try{ STEP_DETAILS[key] = await api("/api/run/step?" + new URLSearchParams({run, n})); }
+  catch(e){ STEP_DETAILS[key] = false; }
+  if(tkShown() && tkThreadOn()) renderThread();
+}, true);
 $("#tkconv").addEventListener("click", async ev => {
   const b = ev.target.closest("[data-thask],[data-runstop],[data-runallow],[data-runfwd],[data-cite],[data-rev],[data-runmenu],[data-out],[data-file],[data-wt],[data-wait]");
   if(!b) return;

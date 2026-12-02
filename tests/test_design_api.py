@@ -53,17 +53,17 @@ def until(fn, timeout=10):
 # ---------------------------------------------------------------- 1. step times
 
 class _Stream:
-    """events_since() over a fixed list of events, then nothing."""
+    """Deliver one event per wake so tool and result can land in different polls."""
 
     def __init__(self, events):
         self.events = [dict(e, seq=i + 1) for i, e in enumerate(events)]
 
     def events_since(self, since, **_):
-        return {"seq": len(self.events), "events": [e for e in self.events if e["seq"] > since]}
+        return {"seq": min(since + 1, len(self.events)), "events": self.events[since:since + 1]}
 
 
 def _run(agent):
-    return {"id": "r1", "task": "0" * 12, "agent": agent, "model": "", "where": None, "mode": "read",
+    return {"id": "1" * 12, "task": "0" * 12, "agent": agent, "model": "", "where": None, "mode": "read",
             "by": "you", "status": "running", "started": 100.0, "live": "", "steps": [], "handle": "h",
             "session": "s", "seq0": 0, "cwd": "/x", "result": None, "error": None}
 
@@ -77,7 +77,7 @@ def test_claude_steps_get_a_start_and_a_done_time(monkeypatch):
     r = _run("claude")
     srv.run_follow(r)
     assert r["steps"] == [{"kind": "Bash", "text": "Bash: ls", "status": "completed", "tool": "t1",
-                           "ts": 101.0, "done": 103.5}]
+                           "ts": 101.0, "done": 103.5, "n": 1}]
 
 
 def test_opencode_steps_use_its_own_tool_times(monkeypatch):
@@ -93,7 +93,8 @@ def test_opencode_steps_use_its_own_tool_times(monkeypatch):
     assert (r["steps"][0]["ts"], r["steps"][0]["done"]) == (200.0, 202.5)
 
 
-def test_claude_steps_keep_an_edits_diff_and_a_commands_output(monkeypatch):
+def test_claude_steps_keep_an_edits_diff_and_a_commands_output(monkeypatch, tmp_path):
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path)
     monkeypatch.setattr(srv, "thread_add", lambda *a, **k: None)
     monkeypatch.setattr(srv, "CLAUDE_RUNS", _Stream([
         {"method": "claude/tool", "params": {"id": "e1", "name": "Edit", "brief": "a.py",
@@ -108,12 +109,16 @@ def test_claude_steps_keep_an_edits_diff_and_a_commands_output(monkeypatch):
     r = _run("claude")
     srv.run_follow(r)
     e, b, rd = r["steps"]
-    assert e["path"] == "/x/a.py" and e["fmt"] == "diff" and "-old" in e["detail"] and "+new" in e["detail"]
-    assert b["detail"] == "$ ls\na.py" and "fmt" not in b
-    assert rd["path"] == "/x/b.py" and "detail" not in rd          # a read keeps its path, not the file
+    assert e["path"] == "/x/a.py" and e["has"] and "detail" not in e
+    detail = srv.stepdetail_read(r["id"], e["n"])
+    assert detail["fmt"] == "diff" and "-old" in detail["detail"] and "+new" in detail["detail"]
+    assert b["has"] and "detail" not in b
+    assert srv.stepdetail_read(r["id"], b["n"]) == {"detail": "$ ls\na.py", "fmt": ""}
+    assert rd["path"] == "/x/b.py" and "has" not in rd and "detail" not in rd
 
 
-def test_codex_and_opencode_steps_keep_output_and_diff(monkeypatch):
+def test_codex_and_opencode_steps_keep_output_and_diff(monkeypatch, tmp_path):
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path)
     monkeypatch.setattr(srv, "thread_add", lambda *a, **k: None)
     monkeypatch.setattr(srv, "opencode_messages", lambda *a, **k: [])
     part = {"type": "tool", "tool": "edit", "state": {"status": "completed", "title": "a.py",
@@ -125,7 +130,9 @@ def test_codex_and_opencode_steps_keep_output_and_diff(monkeypatch):
     r = _run("opencode")
     srv.run_follow(r)
     s = r["steps"][0]
-    assert s["path"] == "/x/a.py" and s["fmt"] == "diff" and s["detail"].endswith("-a\n+b")
+    assert s["path"] == "/x/a.py" and s["has"] and "detail" not in s
+    detail = srv.stepdetail_read(r["id"], s["n"])
+    assert detail["fmt"] == "diff" and detail["detail"].endswith("-a\n+b")
 
     monkeypatch.setattr(srv, "codex", lambda: _Stream([
         {"method": "item/completed", "params": {"item": {"id": "c1", "type": "commandExecution", "command": "make test",
@@ -134,18 +141,27 @@ def test_codex_and_opencode_steps_keep_output_and_diff(monkeypatch):
          "changes": [{"path": "a.py", "kind": "update", "diff": "@@ -1 +1 @@\n-a\n+b"}]}}, "t": 2.0},
         {"method": "turn/completed", "params": {"turn": {"items": [{"type": "agentMessage", "text": "done"}]}}, "t": 3.0}]))
     r = _run("codex")
+    r["id"] = "2" * 12
     srv.run_follow(r)
     c, f = r["steps"]
-    assert c["detail"] == "$ make test\n3 passed\n[exit 1]"
-    assert f["text"] == "a.py" and f["paths"] == ["a.py"] and f["fmt"] == "diff" and "+b" in f["detail"]
+    assert c["has"] and "detail" not in c
+    assert srv.stepdetail_read(r["id"], c["n"]) == {"detail": "$ make test\n3 passed\n[exit 1]", "fmt": ""}
+    assert f["text"] == "a.py" and f["paths"] == ["a.py"] and f["has"] and "detail" not in f
+    detail = srv.stepdetail_read(r["id"], f["n"])
+    assert detail["fmt"] == "diff" and "+b" in detail["detail"]
 
 
-def test_step_details_are_bounded_per_step_and_per_run():
-    r, steps = {}, []
+def test_step_details_are_bounded_per_step_and_per_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(srv, "APP_DIR", tmp_path)
+    monkeypatch.setattr(srv, "RUN_DETAIL_BYTES", 16_200)
+    r = _run("codex")
     for _ in range(20):
-        steps.append(srv.give_detail(r, {}, "x" * 20_000))
-    kept = [len(s["detail"]) for s in steps if "detail" in s]
-    assert max(kept) < srv.STEP_DETAIL + 60 and sum(kept) <= srv.RUN_DETAIL and len(kept) < 20
+        srv.run_step(r, {}, "x" * 20_000)
+    assert [s["n"] for s in r["steps"] if s.get("has")] == [1, 2]
+    path = srv.stepdetail_file(r["id"])
+    assert path.stat().st_size <= srv.RUN_DETAIL_BYTES
+    kept = [json.loads(line)["detail"] for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(kept) == 2 and all(d.startswith("x" * srv.STEP_DETAIL) and d.endswith("[12,000 more characters]") for d in kept)
 
 
 def test_codex_steps_are_timed_end_to_end(agents, http_server):
