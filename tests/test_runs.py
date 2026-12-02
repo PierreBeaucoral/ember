@@ -46,7 +46,9 @@ def wait_runs(task, n=None, timeout=20):
     end = time.time() + timeout
     while time.time() < end:
         runs = [r for r in srv.RUNS.values() if r["task"] == task]
-        if (n is None or len(runs) >= n) and runs and all(r["status"] not in ("running", "asking") for r in runs):
+        # "ending": its status is set but its reply is not in the thread yet (run_end); acting then is refused
+        if (n is None or len(runs) >= n) and runs and all(r["status"] not in ("running", "asking")
+                                                          and not r.get("ending") for r in runs):
             return runs
         time.sleep(0.1)
     raise AssertionError("runs did not end: " + json.dumps([srv.run_public(r) for r in srv.RUNS.values()])[:800])
