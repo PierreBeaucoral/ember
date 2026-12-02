@@ -1,13 +1,61 @@
 # ![Ember](docs/assets/ember-banner.svg)
 
-Ember is a desktop workspace for **Claude Code, Codex, and OpenCode**. Pick a
-project folder, give an agent a task, and review what comes back in the same
-window. You can open a terminal, inspect a diff, or pin a comment on a PDF
-without leaving the task.
+<p align="center">
+  <a href="https://github.com/PierreBeaucoral/ember/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/PierreBeaucoral/ember?color=c2410c"></a>
+  <a href="https://github.com/PierreBeaucoral/ember/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/PierreBeaucoral/ember/ci.yml?branch=main&label=tests"></a>
+  <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-informational">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
 
-**[Download Ember](https://github.com/PierreBeaucoral/ember/releases/latest)** for macOS,
-Windows, or Linux, or [run it from source](#from-source).
-[What's new in 2.0](CHANGELOG.md)
+**One window for your coding agents.** Ember gives tasks to **Claude Code, Codex and OpenCode**, lets you
+follow every tool call as it happens, and puts the review in the same place: diffs, figures, PDFs.
+It runs on your computer, with the agents and accounts you already use.
+
+<p align="center">
+  <img src="docs/assets/readme/demo.gif" width="900"
+       alt="A question sent to Claude Code and Codex at once; each reads the project, then answers in the same task">
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/PierreBeaucoral/ember/releases/latest">Download Ember</a></b>
+  · <a href="#from-source">Run from source</a> · <a href="CHANGELOG.md">What's new</a>
+</p>
+
+## Why Ember
+
+- **Several agents, one conversation.** Write `@claude @codex` and both answer the same question, each
+  seeing what the other said. A **Council** asks two to four of them for independent answers; a
+  **Review loop** sends one agent's work to another.
+- **You see the work, not only the answer.** Each run shows its tool calls live, the commands it ran,
+  the files it changed, its tokens and context when the agent reports them, and the exact prompt Ember sent.
+- **Your review stays in charge.** Comment on a diff line, pin a note on a figure or a PDF page, and
+  send it back as the next instruction. Agents edit files only when you allow it, and every change
+  waits in **Changes** for your review.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/readme/hero.png" alt="A task where Claude Code and Codex both answered, with the plan on the left and the roles on the right"></td>
+    <td width="50%"><img src="docs/assets/readme/review.png" alt="A figure in review with a note pinned on the point at t = -2"></td>
+  </tr>
+  <tr>
+    <td><b>Tasks.</b> Both agents answer in one thread. The plan file ticks along on the left; roles
+        (lead, reviewer, implementers) and their state sit on the right.</td>
+    <td><b>Review outputs.</b> Pin a note where the figure is wrong. It goes back to the agent as the
+        next message, and Ember shows when the figure is redrawn.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/readme/runs.png" alt="The Runs screen: a timeline of both agents' runs and the prompt Ember sent"></td>
+    <td><img src="docs/assets/readme/limit.png" alt="A Codex run waiting for its 5-hour limit, with Continue now, Hand over and Cancel"></td>
+  </tr>
+  <tr>
+    <td><b>Runs.</b> A timeline of who worked when, each step's output, and the exact prompt, so a
+        surprising answer can be traced.</td>
+    <td><b>Limits are waited out.</b> A run stopped by a usage limit waits for the reset and continues
+        the same session, or you hand it to another agent.</td>
+  </tr>
+</table>
+
+<sub>Screenshots from a made-up project with stand-in agents (`tools/readme_shots.py`); the interface is Ember 2.5's.</sub>
 
 ## Install and run
 
@@ -45,8 +93,8 @@ Install and sign in to the agents you want to use, then check
 you can use GLM, Gemini, and models served locally by Ollama or LM Studio.
 Pi is available in the terminal.
 
-If you use Ember without Claude Code, version 2.0 still looks for the Claude
-history folder at startup. Create it if it's missing. An empty folder works.
+If you use Ember without Claude Code, it still looks for the Claude history
+folder at startup. Create it if it's missing. An empty folder works.
 
 ```sh
 mkdir -p "$HOME/.claude/projects"

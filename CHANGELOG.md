@@ -4,6 +4,7 @@
 
 - **Review from Files › Output folder.** A PDF or figure previewed there (or in Files) now has its own Review button in the screen header; before, it only existed in the hidden side pane.
 - **Recent tasks follow you.** The task list puts the task you last wrote in (a message, a steer or a verdict) on top, instead of keeping creation order.
+- **A README with real screenshots and a demo GIF,** made from a made-up project by `tools/readme_shots.py` (re-run it at each release).
 - **CI: the browser job stops after 20 minutes.** A stuck browser install on the v2.5.0 tag would otherwise have hung for up to 6 hours.
 
 ## 2.5.0 (2026-12-02): long runs you can follow, limits you can wait out

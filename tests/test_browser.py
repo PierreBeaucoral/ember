@@ -50,13 +50,13 @@ def transcript(cwd, title, minutes_ago):
     ]) + "\n"
 
 
-def serve(setup=None):
-    """A server on a free port with two projects (Alpha newest), a fake claude
+def serve(setup=None, projects=("Alpha", "Beta")):
+    """A server on a free port with two projects (Alpha newest; `projects` renames them), a fake claude
     a fake codex (tests/fake_codex.py) and a fake opencode (tests/fake_opencode.py). setup(home) may add more and return
     extra details. A generator: yields the details, stops the server when resumed."""
     home = Path(tempfile.mkdtemp(prefix="ember-browser-")).resolve()
     claude = home / ".claude"
-    for i, name in enumerate(["Alpha", "Beta"]):
+    for i, name in enumerate(projects):
         cwd = home / name
         (cwd / ".claude").mkdir(parents=True)
         proj = claude / "projects" / str(cwd).replace("/", "-")

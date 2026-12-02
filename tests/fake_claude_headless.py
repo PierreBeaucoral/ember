@@ -19,6 +19,8 @@ before the result. The prompt steers it:
     "VERDICT"   the text ends with "VERDICT: changes\\nPlease rename x to count."
     "malformed" garbage, a JSON list and an unknown type among the lines
     "crash"     writes to stderr and exits 3 without a result line
+FAKE_DEMO=<json file> (tools/readme_shots.py): a prompt containing a reply's "match" gets that reply instead:
+its "tools" ({name, input, result}) then its "text" streamed (an "agent" key: claude or codex only) a few words at a time; no trigger above applies.
 """
 import json
 import os
@@ -59,6 +61,35 @@ def parse(args):
         else:
             sys.exit(f"fake claude: unexpected positional {a!r}")
     return flags
+
+
+def demo_reply(prompt):
+    """FAKE_DEMO's scripted reply for this prompt, or None."""
+    if not os.environ.get("FAKE_DEMO"):
+        return None
+    with open(os.environ["FAKE_DEMO"]) as f:
+        return next((r for r in json.load(f)["replies"] if r["match"] in prompt and r.get("agent", "claude") == "claude"), None)
+
+
+def demo_turn(sid, demo, out, api, partial):
+    """A scripted turn for README screenshots: tool calls, then the text in small streamed pieces."""
+    for i, t in enumerate(demo.get("tools", [])):
+        api(f"msg_d{i}", [{"type": "tool_use", "id": f"toolu_d{i}", "name": t["name"], "input": t["input"]}])
+        time.sleep(demo.get("pause", 0.6))
+        out({"type": "user", "session_id": sid, "message": {"content": [
+            {"tool_use_id": f"toolu_d{i}", "type": "tool_result", "content": t.get("result", "")}]}})
+    words = demo["text"].split(" ")
+    for i in range(0, len(words), 3):
+        if partial:
+            out({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_delta", "index": 0,
+                 "delta": {"type": "text_delta", "text": " ".join(words[i:i + 3]) + " "}}})
+        time.sleep(demo.get("delay", 0.05))
+    api("msg_z", [{"type": "text", "text": demo["text"]}])
+    out({"type": "rate_limit_event", "session_id": sid, "rate_limit_info": {
+        "status": "allowed", "resetsAt": RESETS_AT, "rateLimitType": "five_hour", "isUsingOverage": False}})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": demo["text"], "duration_ms": 41230,
+         "num_turns": 1, "session_id": sid, "permission_denials": [], "total_cost_usd": 0.18,
+         "usage": {"input_tokens": 3, "output_tokens": 640, "cache_read_input_tokens": 45000}})
 
 
 def user_text(line):
@@ -116,6 +147,9 @@ def turn(flags, prompt, inbox):
          "permissionMode": flags.get("--permission-mode", "default"), "uuid": "u1"})
     if "--replay-user-messages" in flags:
         out({"type": "user", "isReplay": True, "session_id": sid, "message": {"role": "user", "content": prompt}})
+    demo = demo_reply(prompt)
+    if demo:
+        return demo_turn(sid, demo, out, api, "--include-partial-messages" in flags)
     if "crash" in prompt:
         sys.stderr.write("fake claude: something broke\n")
         sys.exit(3)

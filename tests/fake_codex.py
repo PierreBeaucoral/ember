@@ -83,9 +83,45 @@ def load():
             t["loaded"] = False
 
 
+def demo_reply(text):
+    """FAKE_DEMO's scripted reply (tools/readme_shots.py; fake_claude_headless.py has the format), or None."""
+    if not os.environ.get("FAKE_DEMO"):
+        return None
+    with open(os.environ["FAKE_DEMO"]) as f:
+        return next((r for r in json.load(f)["replies"] if r["match"] in text and r.get("agent", "codex") == "codex"), None)
+
+
+def demo_turn(tid, turn, text, demo):
+    """Its tools as finished commands, then its text a few words at a time; no test trigger applies."""
+    for i, t in enumerate(demo.get("tools", [])):
+        cmd = {"type": "commandExecution", "id": f"cmd-d{i}", "status": "completed",
+               "command": t["input"].get("command") or f'{t["name"]} {json.dumps(t["input"])}',
+               "aggregatedOutput": t.get("result", ""), "exitCode": 0}
+        note("item/started", threadId=tid, turnId=turn["id"], item=dict(cmd, status="inProgress"))
+        time.sleep(demo.get("pause", 0.6))
+        note("item/completed", threadId=tid, turnId=turn["id"], item=cmd)
+        turn["items"].append(cmd)
+    words = demo["text"].split(" ")
+    for i in range(0, len(words), 3):
+        note("item/agentMessage/delta", threadId=tid, turnId=turn["id"], itemId="m1",
+             delta=" ".join(words[i:i + 3]) + (" " if i + 3 < len(words) else ""))
+        time.sleep(demo.get("delay", 0.05))
+    note("thread/tokenUsage/updated", threadId=tid, turnId=turn["id"], tokenUsage=TOKEN_USAGE)
+    note("account/rateLimits/updated", rateLimits=RATE_LIMITS)
+    item = {"type": "agentMessage", "id": "m1", "text": demo["text"]}
+    turn["items"] += [{"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": text}]}, item]
+    turn["status"] = "completed"
+    note("item/completed", threadId=tid, turnId=turn["id"], item=item)
+    save()
+    note("turn/completed", threadId=tid, turn=turn)
+
+
 def run_turn(tid, turn, text):
     note("turn/started", threadId=tid, turn={"id": turn["id"], "items": [], "status": "inProgress"})
-    if text.rstrip().endswith("wait-limit"):
+    demo = demo_reply(text)
+    if demo and not demo.get("limit"):
+        return demo_turn(tid, turn, text, demo)
+    if text.rstrip().endswith("wait-limit") or demo:          # a demo reply with "limit": this path too
         limits = dict(RATE_LIMITS, rateLimitReachedType="primary",
                       primary=dict(RATE_LIMITS["primary"], usedPercent=100, resetsAt=int(time.time()) + 3600))
         note("account/rateLimits/updated", rateLimits=limits)
