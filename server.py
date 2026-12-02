@@ -3308,6 +3308,34 @@ def thread_context(task_id, prompt, after=None, before=None):
             "What was said before this message:\n\n" + text)
 
 
+FRESH_HANDOFF_MAX = 15000
+
+
+def handoff_note(task_id, agent, prompt=""):
+    """Carry recent task state into a new session without asking a model to summarize it."""
+    t = task_get(task_id)
+    entries = thread_read(task_id)
+    last = next((e for e in reversed(entries) if e.get("kind") == "reply" and e.get("agent") == agent), {})
+    live = RUNS.get(last.get("run")) or {}
+    todos = last.get("todos") or live.get("todos") or []
+    where = t.get("worktree") or t["cwd"]
+    try:
+        diff = git_diff(where)
+        if not diff.get("git"):
+            diff = folder_diff(task_id, where)
+    except (ValueError, OSError):
+        diff = {"files": []}
+    parts = ["Hand-off for a fresh session", "## Brief\n" + (t.get("brief") or t.get("title") or ""),
+             "## Conversation\n" + thread_context(task_id, prompt),
+             "## Changed files\n" + "\n".join("- " + f["path"] for f in diff.get("files", [])),
+             "## To-dos\n" + json.dumps(todos, ensure_ascii=False)]
+    if last.get("status") == "failed":
+        parts.append("## Last failure\n" + reply_digest(last))
+    note = "\n\n".join(parts)
+    # ponytail: keep the newest material when the accumulated hand-off exceeds its budget.
+    return note if len(note) <= FRESH_HANDOFF_MAX else "…(earlier hand-off omitted)\n" + note[-(FRESH_HANDOFF_MAX - 28):]
+
+
 def same_model(agent, want, prev_model, prev_ran, default_ran):
     """Whether a run on `want` continues an earlier one on `prev_model` (which reported `prev_ran`).
     Claude only, aliases count: "opus" continues a run that reported claude-opus-…, and "" (the
@@ -3353,7 +3381,7 @@ def session_to_continue(task_id, agent, model, mode, cwd, by, role, from_run=Non
 
 def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=None, role=None,
               context="", continue_run=True, cwd=None, approved=False, loop=None, revision=None, turn=None,
-              replaces=None):
+              replaces=None, fresh=False):
     """Start (or continue) one run on a task and return its public state. The
     agent's own session continues when the same agent and model answered in this
     task before (council members and chairs always start fresh). What it is told of
@@ -3399,7 +3427,7 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
         r["revision"] = revision
     if turn:
         r["qturn"] = turn
-    if role is None and not council:        # one conversation, for the person's own runs only
+    if role is None and not council and not fresh:  # one conversation, for the person's own runs only
         convo = thread_context(task_id, prompt, after=prev and prev["id"])
         if prev is None:                    # a fresh session knows nothing of the folder: Ember's map of it
             convo = "\n\n".join(x for x in (convo, project_map(cwd, task_id)) if x)
@@ -3418,7 +3446,7 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
         thread_add(task_id, {"kind": "run", "run": rid, "agent": agent, "model": model, "where": r["where"],
                          "mode": mode, "by": by, "council": council, "role": role, "prompt": prompt,
                          "context": context, "sent": r["sent"], "cwd": cwd, "continues": r["continues"],
-                         "status": r["status"], "turn": turn})
+                         "status": r["status"], "turn": turn, **({"fresh": True} if fresh else {})})
     except Exception:
         with RUNS_COND:
             RUNS.pop(rid, None)
@@ -3453,7 +3481,8 @@ def send_turns(task_id, text, targets):
         if x.get("agent") not in RUN_AGENTS:
             raise ValueError("unknown agent")
         new.append({"id": uuid.uuid4().hex[:8], "agent": x["agent"], "model": str(x.get("model") or ""),
-                    "mode": x.get("mode") if x.get("mode") in ("read", "edit") else "read", "text": text})
+                    "mode": x.get("mode") if x.get("mode") in ("read", "edit") else "read", "text": text,
+                    "fresh": x.get("fresh") is True})
     with TURNS_LOCK:
         TURNS.setdefault(task_id, []).extend(new)
         turns_next(task_id)
@@ -3475,7 +3504,17 @@ def turns_next(task_id):
         while q and not person_busy(task_id) and not task_paused(task_id):
             x = q.pop(0)
             try:
-                start_run(task_id, x["agent"], x["text"], model=x["model"], mode=x["mode"], turn=x["id"])
+                fresh = x.get("fresh", False)
+                context = handoff_note(task_id, x["agent"], x["text"]) if fresh else ""
+                if fresh:
+                    last = next((e for e in reversed(thread_read(task_id)) if e.get("kind") == "reply"
+                                 and e.get("agent") == x["agent"]), {})
+                    size = (last.get("ctx") or {}).get("context") or 0
+                    name = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}[x["agent"]]
+                start_run(task_id, x["agent"], x["text"], model=x["model"], mode=x["mode"], turn=x["id"],
+                          continue_run=not fresh, context=context, fresh=fresh)
+                if fresh:
+                    thread_add(task_id, {"kind": "note", "text": f"Started a fresh {name} session with a hand-off note (the old one carried {round(size / 1000)}k)"})
             except (ValueError, RuntimeError, OSError) as e:
                 thread_add(task_id, {"kind": "note", "turn": x["id"],
                                      "text": f"{tkname(x['agent'])} could not start: {e}"})
@@ -3923,12 +3962,12 @@ def limit_reset(r, error_text):
         if w:
             return w["resets_at"], codex_window_type(w.get("mins")) or "usage"
     elif agent == "opencode" and "insufficient balance" not in text.lower():
-        match = re.search(r"Usage limit reached for (5 hours?|7 days?|weekly)\b.*?"
+        match = re.search(r"(?:Usage limit reached for (5 hours?|7 days?|weekly)|(?:Weekly/Monthly Limit Exhausted))\b.*?"
                           r"reset at (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", text, re.I | re.S)
         if match:
             try:
                 dt = datetime.strptime(match[2], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC8)
-                return dt.timestamp(), "five_hour" if match[1].startswith("5") else "seven_day"
+                return dt.timestamp(), "five_hour" if (match[1] or "").startswith("5") else "seven_day"
             except ValueError:
                 pass
     return None
@@ -4066,7 +4105,8 @@ def run_end(r, status, result=None, error=None):
     try:
         thread_add(r["task"], {"kind": "reply", "run": r["id"], "agent": r["agent"], "model": r["model"],
                                "where": r["where"], "status": status, "text": r["result"], "error": error,
-                               "steps": r["steps"][-200:], "usage": r.get("usage"), "ran_model": run_ran_model(r),
+                               "steps": r["steps"][-200:], "usage": r.get("usage"), "ctx": r.get("ctx"),
+                               "todos": r.get("todos"), "ran_model": run_ran_model(r),
                                "elapsed": round(r["ended"] - r["started"], 1), **({"wait": wait} if wait else {})})
     except Exception:                       # the queue must never stay busy because a write failed
         LOG.error("reply of run %s not written\n%s", r["id"], traceback.format_exc())

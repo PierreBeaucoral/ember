@@ -115,6 +115,8 @@ def test_opencode_limit_reset_uses_beijing_time():
     r = {"agent": "opencode"}
     assert srv.limit_reset(r, "Usage limit reached for 5 hour. Your limit will reset at 2026-12-01 20:19:42") == (
         srv.datetime(2026, 12, 1, 12, 19, 42, tzinfo=srv.timezone.utc).timestamp(), "five_hour")
+    assert srv.limit_reset(r, "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-12-05 05:45:17") == (
+        srv.datetime(2026, 12, 4, 21, 45, 17, tzinfo=srv.timezone.utc).timestamp(), "seven_day")
     assert srv.limit_reset(r, "Insufficient balance or no resource package") is None
     assert srv.limit_reset(r, "Usage limit reached for 5 hour. Your limit will reset at 2026-14-01 20:19:42") is None
 
@@ -303,6 +305,36 @@ def test_a_follow_up_continues_the_same_agents_session(agents):
     assert srv.RUNS[b["id"]]["session"] == srv.RUNS[a["id"]]["session"] and b["continues"] == a["id"]
     assert srv.RUNS[b["id"]]["result"] == "echo: " + srv.RUNS[b["id"]]["sent"]
 
+
+
+def test_fresh_target_starts_new_session_with_bounded_handoff(agents, http_server):
+    subprocess.run(["git", "init", "-q", str(agents)], check=True)
+    (agents / "changed.py").write_text("changed\n")
+    t = srv.task_put({"cwd": str(agents), "brief": "Important brief"})
+    old = srv.start_run(t["id"], "codex", "first", model="gpt-x")
+    wait_runs(t["id"], 1)
+    srv.RUNS[old["id"]]["todos"] = [{"content": "Finish task", "status": "pending"}]
+    body = {"task": t["id"], "text": "next", "targets": [{"agent": "codex", "model": "gpt-x", "fresh": True}]}
+    assert fetch(http_server + "/api/runs", "POST", TOK, json.dumps(body).encode())[0] == 200
+    new = wait_runs(t["id"], 2)[-1]
+    assert new["session"] != srv.RUNS[old["id"]]["session"] and new["continues"] is None
+    assert all(x in new["context"] for x in ("Important brief", "echo:", "changed.py", "Finish task"))
+    assert len(new["context"]) <= 15000
+    entries = srv.thread_read(t["id"])
+    assert next(e for e in entries if e.get("run") == new["id"] and e["kind"] == "run")["fresh"] is True
+    assert any(e["kind"] == "note" and "Started a fresh Codex session" in e["text"] for e in entries)
+    assert next(e for e in entries if e.get("run") == old["id"] and e["kind"] == "reply")["ctx"] == srv.RUNS[old["id"]]["ctx"]
+    srv.thread_add(t["id"], {"kind": "reply", "agent": "codex", "text": "z" * 20000, "status": "done"})
+    assert len(srv.handoff_note(t["id"], "codex")) <= 15000
+
+
+def test_fresh_handoff_keeps_saved_todos_and_last_failure(agents, monkeypatch):
+    t = srv.task_put({"cwd": str(agents), "brief": "Investigate"})
+    srv.thread_add(t["id"], {"kind": "reply", "run": "gone", "agent": "codex", "status": "failed",
+                             "error": "broken", "text": "last words", "todos": [{"content": "Try again"}]})
+    monkeypatch.setattr(srv, "git_diff", lambda where: {"git": True, "files": []})
+    note = srv.handoff_note(t["id"], "codex")
+    assert all(x in note for x in ("Investigate", "Try again", "## Last failure", "broken", "last words"))
 
 def restart_ember():
     """What an Ember restart forgets: every run in memory (the thread log stays)."""
