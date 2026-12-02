@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.5.0 (2026-12-02): long runs you can follow, limits you can wait out
+
+- **The conversation stays still while an agent writes.** Ember patches the conversation in place
+  instead of rebuilding it at every streamed word: your selection, an open detail, the scroll position
+  and the Stop button survive. Each update of a task now sends only what changed (one update of a
+  200-entry test thread: 1.6 MB before, 1 KB now), and a run in another task no longer reloads this one.
+- **See what a running agent is doing now.** A line on its card names the tool it runs and shows a
+  clock, its steps, the context it reads (flagged from 200k tokens), and "Needs you" when it waits for
+  you. Its latest to-do list is pinned above it, "Thinking · ~n tokens" shows while it thinks (the
+  thinking itself is not shown), and sub-agent steps sit under the step that started them.
+- **Real usage for every agent.** Claude, Codex and OpenCode runs report their context and tokens
+  while they run. Claude's last real 5-hour and weekly reading stays shown until its window resets,
+  with its age ("as of 27 min ago"), instead of giving way to the estimate after ten minutes. Codex's
+  limits update live.
+- **A usage limit is waited out, not failed.** A run stopped by Claude's, Codex's or z.ai's limit
+  waits for the reset, 5-hour or weekly, then continues the same session on its own, once. You can
+  also Continue now, Hand over to another agent or Cancel. The wait survives an Ember restart, and Ember
+  warns before you send when an agent's 5-hour window is above 90%.
+- **Start fresh past 200k tokens.** When a session you continue reads more than 200k tokens a message,
+  Ember asks whether to start a fresh one. Yes writes a hand-off note (brief, conversation, changed
+  files, to-dos, last failure) without a model call; No asks again 100k later.
+- **Every step keeps its detail.** Command outputs and diffs are saved on disk and load when you open
+  a step; the largest runs used to keep none. A run that did not finish reaches the next agent as a
+  summary of what it did instead of a half sentence, and the reviewer is told when its diff was cut.
+
 ## 2.0.1 (2026-12-01)
 
 - Keep keyboard focus in the message box when a conversation finishes loading,
