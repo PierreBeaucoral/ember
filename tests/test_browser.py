@@ -379,7 +379,8 @@ def test_a_codex_task_in_a_plain_folder_asks_then_answers_and_reviews(page, embe
         "Needs attention" in page.locator("#tkgroups").inner_text()
     page.get_by_role("button", name="Allow", exact=True).click()
     page.wait_for_function("() => /echo: please run the tests/.test($('#tkconv').textContent)", timeout=10000)
-    assert page.locator(".tkask").count() == 0
+    # the answered card goes on the next refresh, which can land just after the reply (v2.5.0 tag CI, chromium)
+    page.wait_for_function("() => !document.querySelector('.tkask')", timeout=5000)
     # the plain folder was copied when the task started: an edit shows up in Review changes
     (folder / "draft.md").write_text("new line\n")
     page.evaluate("tkSummary()")
@@ -540,7 +541,8 @@ def test_an_opencode_task_asks_answers_labels_its_local_model_and_hands_over(pag
     page.wait_for_function("() => /Needs attention/i.test($('#tkgroups').textContent)")
     page.get_by_role("button", name="Allow", exact=True).click()
     page.wait_for_function("() => /echo: please run the tests/.test($('#tkconv').textContent)", timeout=10000)
-    assert page.locator(".tkask").count() == 0
+    # the answered card goes on the next refresh, which can land just after the reply (v2.5.0 tag CI, chromium)
+    page.wait_for_function("() => !document.querySelector('.tkask')", timeout=5000)
     page.wait_for_function("() => /OpenCode · ollama\\/qwen-fake · local/.test($('#tkmeta').textContent)")
     page.locator("#tktext").fill("one more line")
     page.locator("#tktext").press("Enter")
