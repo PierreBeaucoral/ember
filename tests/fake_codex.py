@@ -19,6 +19,7 @@ import re
 import json
 import sys
 import threading
+import time
 import uuid
 
 threads, out_lock = {}, threading.Lock()
@@ -79,9 +80,17 @@ def load():
 
 def run_turn(tid, turn, text):
     note("turn/started", threadId=tid, turn={"id": turn["id"], "items": [], "status": "inProgress"})
+    if text.rstrip().endswith("wait-limit"):
+        limits = dict(RATE_LIMITS, rateLimitReachedType="primary",
+                      primary=dict(RATE_LIMITS["primary"], usedPercent=100, resetsAt=int(time.time()) + 3600))
+        note("account/rateLimits/updated", rateLimits=limits)
+        turn.update(status="failed", error={"message": "You've hit your usage limit",
+                                            "codexErrorInfo": "usageLimitExceeded"})
+        save()
+        note("turn/completed", threadId=tid, turn=turn)
+        return
     active[tid] = (turn["id"], [])
     if "steer-me" in text:
-        import time
         for _ in range(100):
             if active[tid][1]:
                 break

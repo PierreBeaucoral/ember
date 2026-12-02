@@ -29,9 +29,14 @@ def agents(monkeypatch, tasks_home, tmp_path):
     monkeypatch.setattr(srv, "local_agent_note", lambda: "")
     monkeypatch.setattr(srv, "local_models_cached", lambda max_age=30: [])
     monkeypatch.setattr(srv, "APP_DIR", tmp_path / "app")
+    monkeypatch.setattr(srv, "WAIT_TIMERS", {})
     for d in (srv.RUNS, srv.COUNCILS, srv.LOOPS, srv.PAUSED, srv.TURNS, srv._AGENTS_CACHE):
         d.clear()
     yield tasks_home
+    with srv.TURNS_LOCK:
+        for timer in srv.WAIT_TIMERS.values():
+            timer.cancel()
+        srv.WAIT_TIMERS.clear()
     srv.CODEX.close()
     srv.OPENCODE.close()
 
@@ -59,6 +64,9 @@ def test_thread_context_distinguishes_unfinished_replies(monkeypatch):
              {"kind": "command", "text": "ran pytest -q", "status": "failed"}]},
         {"kind": "reply", "agent": "claude", "status": "stopped"},
         {"kind": "reply", "agent": "opencode", "model": "test", "status": "done", "text": "Finished."},
+        {"kind": "reply", "agent": "codex", "text": "An old answer."},
+        {"kind": "reply", "agent": "claude", "status": "waiting", "wait": {"until": 1791478260},
+         "text": "You've hit your 5-hour limit"},
     ]
     monkeypatch.setattr(srv, "thread_read", lambda task: entries)
     context = srv.thread_context("task", "next")
@@ -68,6 +76,163 @@ def test_thread_context_distinguishes_unfinished_replies(monkeypatch):
     assert "Codex (gpt-6.2-sol): Now the MCP" not in context
     assert "Claude Code did not finish (stopped)." in context
     assert "OpenCode (test): Finished." in context
+    assert "Codex: An old answer." in context
+    assert "Claude Code is waiting for its usage limit to reset at " in context
+    assert "did not finish (waiting" not in context
+
+
+@pytest.mark.parametrize("kind,text", [
+    ("five_hour", "You've hit your 5-hour limit · resets 6:40pm (Europe/Paris)"),
+    ("seven_day", "You've hit your weekly limit · resets Nov 30 at 12pm (Europe/Paris)"),
+])
+def test_claude_limit_reset_prefers_exact_event(monkeypatch, kind, text):
+    reset = 1791478200
+    r = {"agent": "claude", "limit": {"status": "rejected", "type": kind, "resets_at": reset}}
+    assert srv.limit_reset(r, text) == (reset, kind)
+    monkeypatch.setattr(srv, "CLAUDE_LIMIT", {})
+    monkeypatch.setattr(srv, "official_limits", lambda: {kind: {"resets_at": time.time() + 100}})
+    assert srv.limit_reset({"agent": "claude"}, text)[1] == kind
+    assert srv.limit_reset({"agent": "claude"}, "Authentication failed") is None
+
+
+def test_codex_limit_reset_uses_the_error_enum_and_windows(monkeypatch):
+    now = time.time()
+    r = {"agent": "codex", "codex_error": "usageLimitExceeded"}
+    windows = [{"used": 70, "mins": 300, "resets_at": now + 800},
+               {"used": 100, "mins": 10080, "resets_at": now + 900}]
+    monkeypatch.setattr(srv, "codex_usage", lambda: {"windows": windows})
+    assert srv.limit_reset(r, "You've hit your usage limit") == (now + 900, "seven_day")
+    r["limit"] = {"status": "rejected", "type": "five_hour", "resets_at": now + 800}
+    assert srv.limit_reset(r, "") == (now + 800, "five_hour")
+    assert srv.limit_reset(dict(r, codex_error="serverOverloaded"), "You've hit your usage limit") is None
+    monkeypatch.setattr(srv, "codex_usage", lambda: {"windows": windows[:1]})
+    assert srv.limit_reset(dict(r, limit=None), "") is None
+    monkeypatch.setattr(srv.time, "time", lambda: now)
+    assert srv.limit_reset(dict(r, codex_error="rateLimitExceeded"), "") == (now + 60, "1m")
+
+
+def test_opencode_limit_reset_uses_beijing_time():
+    r = {"agent": "opencode"}
+    assert srv.limit_reset(r, "Usage limit reached for 5 hour. Your limit will reset at 2026-12-01 20:19:42") == (
+        srv.datetime(2026, 12, 1, 12, 19, 42, tzinfo=srv.timezone.utc).timestamp(), "five_hour")
+    assert srv.limit_reset(r, "Insufficient balance or no resource package") is None
+    assert srv.limit_reset(r, "Usage limit reached for 5 hour. Your limit will reset at 2026-14-01 20:19:42") is None
+
+
+@pytest.fixture
+def limit_agents(agents, monkeypatch):
+    import claude_client
+    home = agents.parent
+    monkeypatch.setattr(srv, "CLAUDE_ROOT", home / "claude-root")
+    monkeypatch.setattr(srv, "CLAUDE_LIMIT", {})
+    monkeypatch.setattr(srv, "CLAUDE_RUNS", claude_client.Runs(binary=[sys.executable, str(HERE / "fake_claude_headless.py")],
+                        env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "claude-root"))))
+    monkeypatch.setenv("FAKE_CODEX_STORE", str(home / "codex.json"))
+    monkeypatch.setattr(srv, "SERVER_PORT", 1)
+    yield agents
+    srv.CLAUDE_RUNS.close()
+
+
+@pytest.mark.parametrize("agent,model", [("claude", "haiku"), ("codex", "gpt-x"), ("opencode", "zai-coding-plan/glm-5.3")])
+def test_limit_wait_resumes_the_exact_session_once(limit_agents, monkeypatch, agent, model):
+    task = srv.task_put({"cwd": str(limit_agents), "brief": "x"})["id"]
+    before = time.time()
+    srv.start_run(task, agent, "wait-limit", model=model)
+    (old,) = wait_runs(task, 1)
+    wait = srv.open_waits(srv.thread_read(task))[old["id"]]
+    assert old["status"] == "waiting" and old["error"] is None
+    assert before + 3659 <= wait["until"] <= time.time() + 3660
+    assert {k: wait[k] for k in ("kind", "agent", "model", "type")} == {
+        "kind": "wait", "agent": agent, "model": model, "type": "five_hour"}
+    assert srv.run_public(old)["wait"]["until"] == wait["until"]
+    assert any(e["kind"] == "reply" and e["status"] == "waiting" for e in srv.thread_read(task))
+    # A newer matching session must not become the destination of this wait.
+    newer = srv.start_run(task, agent, "separate session", model=model, continue_run=False)
+    wait_runs(task, 2)
+    assert newer["session"] != old["session"]
+    clock = time.time
+    monkeypatch.setattr(srv.time, "time", lambda: clock() + 3700)
+    srv.fire_wait(task, old["id"])
+    srv.fire_wait(task, old["id"])
+    resumed = wait_runs(task, 3)[-1]
+    assert resumed["status"] == "done" and resumed["session"] == old["session"]
+    assert resumed["model"] == model and resumed["continues"] == old["id"]
+    assert resumed["prompt"] == "Continue where you stopped: your usage limit has reset."
+    assert [e["how"] for e in srv.thread_read(task) if e["kind"] == "wait_end"] == ["resumed"]
+
+
+@pytest.mark.parametrize("action,how", [("cancel", "cancelled"), ("handover", "handed"), ("now", "now")])
+def test_wait_actions_and_token_scope(limit_agents, http_server, action, how):
+    task = srv.task_put({"cwd": str(limit_agents), "brief": "x"})["id"]
+    old = srv.start_run(task, "codex", "wait-limit", model="gpt-x")
+    wait_runs(task, 1)
+    body = json.dumps({"task": task, "run": old["id"], "action": action,
+                       "agent": "opencode", "model": "opencode/big-pickle"}).encode()
+    url = http_server + "/api/runs/wait"
+    assert fetch(url, "POST", {"X-Ember-Run-Token": srv.RUN_TOKEN, "Content-Type": "application/json"}, body)[0] == 401
+    assert fetch(url, "POST", TOK, body)[0] == 200
+    srv.fire_wait(task, old["id"])
+    runs = wait_runs(task, 1 if action == "cancel" else 2)
+    assert len(runs) == (1 if action == "cancel" else 2)
+    if action == "handover":
+        assert runs[-1]["agent"] == "opencode" and runs[-1]["model"] == "opencode/big-pickle"
+        assert runs[-1]["prompt"] == "Continue the work Codex could not finish (its usage limit was reached)."
+        assert "Codex is waiting for its usage limit" in runs[-1]["context"]
+        assert "Original brief:\nwait-limit" in runs[-1]["context"]
+    elif action == "now":
+        assert runs[-1]["continues"] == old["id"] and runs[-1]["session"] == old["session"]
+    assert not srv.open_waits(srv.thread_read(task))
+    assert [e["how"] for e in srv.thread_read(task) if e["kind"] == "wait_end"] == [how]
+
+
+def test_wait_restored_after_restart_and_closed_wait_ignored(limit_agents, monkeypatch):
+    opened, closed = [srv.task_put({"cwd": str(limit_agents), "brief": x})["id"] for x in ("open", "closed")]
+    for task in (opened, closed):
+        srv.start_run(task, "codex", "wait-limit", model="gpt-x")
+        wait_runs(task, 1)
+    old = wait_runs(opened, 1)[0]
+    srv.finish_wait(closed, wait_runs(closed, 1)[0]["id"], "cancel")
+    with srv.TURNS_LOCK:
+        srv.WAIT_TIMERS.pop((opened, old["id"])).cancel()
+    srv.CODEX.close()
+    monkeypatch.setattr(srv, "CODEX", srv.codex_client.AppServer(binary=[sys.executable, str(HERE / "fake_codex.py")]))
+    restart_ember()
+    clock = time.time
+    monkeypatch.setattr(srv.time, "time", lambda: clock() + 3700)
+    srv.restore_waits()
+    assert list(srv.WAIT_TIMERS) == [(opened, old["id"])]
+    srv.restore_waits()
+    (resumed,) = wait_runs(opened, 1)
+    assert resumed["status"] == "done" and resumed["restored"] and resumed["session"] == old["session"]
+    assert [e["how"] for e in srv.thread_read(opened) if e["kind"] == "wait_end"] == ["resumed"]
+    assert [e["how"] for e in srv.thread_read(closed) if e["kind"] == "wait_end"] == ["cancelled"]
+
+
+def test_wait_can_rearm_if_continue_now_hits_the_limit(limit_agents, monkeypatch):
+    task = srv.task_put({"cwd": str(limit_agents), "brief": "x"})["id"]
+    srv.start_run(task, "codex", "wait-limit", model="gpt-x")
+    (first,) = wait_runs(task, 1)
+    send = srv.CODEX.send
+    with monkeypatch.context() as m:
+        # Simulate the provider rejecting the early turn while keeping the real resume path.
+        m.setattr(srv.CODEX, "send", lambda sid, text, sandbox=None: send(sid, text + "\nwait-limit", sandbox))
+        srv.finish_wait(task, first["id"], "now")
+        _, second = wait_runs(task, 2)
+    assert second["status"] == "waiting" and second["session"] == first["session"]
+    assert list(srv.open_waits(srv.thread_read(task))) == [second["id"]]
+    srv.finish_wait(task, first["id"], "now")
+    srv.finish_wait(task, second["id"], "now")
+    _, _, third = wait_runs(task, 3)
+    assert third["status"] == "done" and third["session"] == first["session"]
+    assert [e["run"] for e in srv.thread_read(task) if e["kind"] == "wait_end"] == [first["id"], second["id"]]
+
+
+def test_opencode_without_credit_fails_instead_of_waiting(agents):
+    task = srv.task_put({"cwd": str(agents), "brief": "x"})["id"]
+    srv.start_run(task, "opencode", "no-credit", model="zai-coding-plan/glm-5.3")
+    (r,) = wait_runs(task, 1)
+    assert r["status"] == "failed" and r["error"] == "Insufficient balance or no resource package"
+    assert "wait" not in kinds(task)
 
 
 def test_reply_digest_limits_files_commands_and_text():

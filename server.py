@@ -3142,7 +3142,7 @@ def run_public(r):
     """What the page and ember_mcp.py see of a run."""
     keys = ("id", "task", "agent", "model", "where", "mode", "by", "council", "role", "status", "started",
             "ended", "result", "error", "live", "steps", "session", "usage", "continues", "cwd", "worktree",
-            "revision", "loop", "ctx", "limit")
+            "revision", "loop", "ctx", "limit", "wait", "wait_end")
     out = {k: r.get(k) for k in keys}
     if r.get("status") not in ("running", "asking") and out["steps"]:   # the reply entry has the details
         out["steps"] = [{k: v for k, v in x.items() if k != "detail"} for x in out["steps"]]
@@ -3276,7 +3276,11 @@ def thread_context(task_id, prompt, after=None, before=None):
         k = e.get("kind")
         if k == "message":
             lines.append(f"You (the person): {(e.get('text') or '').strip()}")
-        elif k == "reply" and e.get("status") != "done":
+        elif k == "reply" and e.get("status") == "waiting" and e.get("wait"):
+            wait = e["wait"]
+            reset = time.strftime("%a %H:%M %Z", time.localtime(wait["until"] - wait_grace(wait.get("type"))))
+            lines.append(f"{tkname(e.get('agent'))} is waiting for its usage limit to reset at {reset}.")
+        elif k == "reply" and e.get("status") not in (None, "done"):
             lines.append(reply_digest(e))
         elif k == "reply" and (e.get("text") or e.get("error")):
             who = tkname(e.get("agent")) + (f" ({e['model']})" if e.get("model") else "")
@@ -3318,10 +3322,10 @@ def same_model(agent, want, prev_model, prev_ran, default_ran):
     return bool(default_ran) and prev_ran == default_ran
 
 
-def session_to_continue(task_id, agent, model, mode, cwd, by, role):
+def session_to_continue(task_id, agent, model, mode, cwd, by, role, from_run=None):
     """The newest earlier run whose agent session this one continues, from the task's saved thread (so
     an Ember restart keeps it): same agent and model, folder, role, and started by the person or not
-    alike. {"id", "session", "restored", "mode"} or None. The mode may differ (a read-only follow-up
+    alike, or pin the search to the run that hit a limit. The mode may differ (a read-only follow-up
     to an editing run or the reverse: one conversation, and Codex gets the turn's sandbox). A Claude
     session whose transcript is gone starts fresh."""
     entries = thread_read(task_id)
@@ -3331,7 +3335,7 @@ def session_to_continue(task_id, agent, model, mode, cwd, by, role):
                         and e.get("agent") == agent and not e.get("model") and ran.get(e.get("run"))), None)
     for e in reversed(entries):
         rid = e.get("run")
-        if (e.get("kind") != "run" or e.get("agent") != agent or e.get("council")
+        if (e.get("kind") != "run" or e.get("agent") != agent or (rid != from_run if from_run else e.get("council"))
                 or e.get("cwd") != cwd or (e.get("by") == "you") != (by == "you") or e.get("role") != role
                 or not sessions.get(rid) or not same_model(agent, model, e.get("model") or "", ran.get(rid), default_ran)):
             continue
@@ -3342,12 +3346,14 @@ def session_to_continue(task_id, agent, model, mode, cwd, by, role):
             pdir = project_dir_for_cwd(CLAUDE_ROOT, cwd)
             if not pdir or not (pdir / f"{sessions[rid]}.jsonl").is_file():
                 return None                 # its transcript is gone: a fresh session, with the whole chat
-        return {"id": rid, "session": sessions[rid], "restored": live is None, "mode": e.get("mode")}
+        return {"id": rid, "session": sessions[rid], "restored": live is None, "mode": e.get("mode"),
+                "ran_model": ran.get(rid)}
     return None
 
 
 def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=None, role=None,
-              context="", continue_run=True, cwd=None, approved=False, loop=None, revision=None, turn=None):
+              context="", continue_run=True, cwd=None, approved=False, loop=None, revision=None, turn=None,
+              replaces=None):
     """Start (or continue) one run on a task and return its public state. The
     agent's own session continues when the same agent and model answered in this
     task before (council members and chairs always start fresh). What it is told of
@@ -3373,7 +3379,10 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
     with RUNS_COND:
         if by != "you" and sum(1 for r in RUNS.values() if r["by"] != "you" and r["status"] == "running") >= AGENT_RUN_LIMIT:
             raise RuntimeError(f"at most {AGENT_RUN_LIMIT} runs started by agents at once: wait for one to finish")
-    prev = session_to_continue(task_id, agent, model, mode, cwd, by, role) if continue_run and not council else None
+    prev = (session_to_continue(task_id, agent, model, mode, cwd, by, role, replaces)
+            if continue_run and (not council or replaces) else None)
+    if continue_run and replaces and prev is None:
+        raise ValueError("the waiting run's original session is unavailable")
     rid = uuid.uuid4().hex[:10]
     r = {"id": rid, "task": task_id, "agent": agent, "model": model, "where": run_where(agent, model, cwd),
          "mode": mode, "by": by, "council": council, "role": role, "status": "running", "started": time.time(),
@@ -3381,6 +3390,9 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
          "usage": None, "continues": prev and prev["id"], "continues_mode": prev and prev.get("mode"),
          "cwd": cwd, "prompt": prompt, "context": context,
          "base_context": context, "restored": bool(prev and prev.get("restored"))}
+    if prev and replaces:
+        r["wait_resume"] = True
+        r["resume_model"] = prev.get("ran_model")
     if loop:                                # set before the run starts: a fast agent can end before start_run returns
         r["loop"] = loop
     if revision:
@@ -3392,7 +3404,7 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
         if prev is None:                    # a fresh session knows nothing of the folder: Ember's map of it
             convo = "\n\n".join(x for x in (convo, project_map(cwd, task_id)) if x)
         r["context"] = context = "\n\n".join(x for x in (context, convo) if x)
-    elif council and role == "member":      # the exchange before the council (members' answers come after
+    elif council and role == "member" and not prev:  # the exchange before the council (members' answers come after
         convo = thread_context(task_id, prompt, before=council)   # it and are left out), and the map of its folder
         r["context"] = context = "\n\n".join(x for x in (context, convo, project_map(cwd, task_id)) if x)
     note = run_prompt_note(r)
@@ -3411,6 +3423,11 @@ def start_run(task_id, agent, prompt, model="", mode="read", by="you", council=N
         with RUNS_COND:
             RUNS.pop(rid, None)
         raise
+    if replaces and council in COUNCILS:    # the chair should read the continuation, even if it finishes at once
+        c = COUNCILS[council]
+        c["members"] = [rid if x == replaces else x for x in c["members"]]
+        if c["chair_run"] == replaces:
+            c["chair_run"] = rid
     if r["status"] == "asking":
         r.pop("launching", None)
         return run_public(r)
@@ -3518,7 +3535,7 @@ def run_launch(r):
                 try:
                     r["turn"] = c.send(r["session"], r["sent"], sandbox=other)["id"]
                 except codex_client.RpcError as e:
-                    if not other:
+                    if not other or r.get("wait_resume"):
                         raise
                     return run_fresh(r, f"Codex would not let the session change mode: {e}")
             else:
@@ -3531,7 +3548,7 @@ def run_launch(r):
             c.refresh()
             c.start()
             if "ran_model" not in r:        # name the model, so the load check and the run are the same one
-                r["ran_model"] = r["model"] or opencode_default(c, r["cwd"])   # r["model"] stays "" (continuation)
+                r["ran_model"] = r.get("resume_model") or r["model"] or opencode_default(c, r["cwd"])
             if not r.get("loaded"):         # an LM Studio model not in memory: load it first, off this thread
                 mid = lmstudio_unloaded(r["ran_model"])
                 if mid:
@@ -3546,20 +3563,21 @@ def run_launch(r):
         else:
             cr = claude_runs()
             mcp = mcp_config_for(r["task"], r["cwd"], "claude")[0] if r["by"] == "you" else None
-            out = cr.start(r["cwd"], r["sent"], model=r["model"] or None, mode=r["mode"], resume=r["session"],
+            out = cr.start(r["cwd"], r["sent"], model=r.get("resume_model") or r["model"] or None,
+                           mode=r["mode"], resume=r["session"],
                            system=agent_note(), mcp_config=str(mcp) if mcp else None)
             r["handle"], r["session"] = out["id"], out["session"]
     except Exception as e:                  # a run that could not start ends at once, with why
         r.pop("launching", None)
-        if r.get("restored"):               # the session from before a restart would not continue
+        if r.get("restored") and not r.get("wait_resume"):
             return run_fresh(r, f"{type(e).__name__}: {e}")
         run_end(r, "failed", error=f"{type(e).__name__}: {e}")
         return
-    threading.Thread(target=run_follow, args=(r,), daemon=True).start()
     try:                                    # in the thread log: a later run continues it, after a restart too
         thread_add(r["task"], {"kind": "session", "run": r["id"], "agent": r["agent"], "session": str(r["session"])})
     except (OSError, ValueError) as e:
         LOG.warning("session of run %s not recorded: %s", r["id"], e)
+    threading.Thread(target=run_follow, args=(r,), daemon=True).start()
     try:
         task_put({"id": r["task"], "link": {"provider": r["agent"], "id": str(r["session"]),
                                             "root": codex().info.get("codexHome") if r["agent"] == "codex" and codex().info else "",
@@ -3666,14 +3684,17 @@ def run_follow(r):
                                 f"@@ {x.get('path')} @@\n{x.get('diff')}" for x in ch if x.get("diff")), "diff"))
                     elif e["method"] == "turn/completed" and (p.get("turn") or {}).get("id") in (r.get("turn"), None):
                         turn = p.get("turn") or {}
+                        failed = turn.get("status") == "failed"
+                        err = turn.get("error") or {}
+                        r["codex_error"] = err.get("codexErrorInfo")
                         texts = [i.get("text") or "" for i in turn.get("items") or [] if i.get("type") == "agentMessage"]
-                        if not texts:       # the notification may carry no items: read the thread
+                        if not texts and not (failed and r["codex_error"] in CODEX_LIMIT_ERRORS):
+                            # The notification may carry no items: read the thread.
                             turns = (c.read(r["session"])["thread"].get("turns") or [])
                             texts = [i.get("text") or "" for i in (turns[-1].get("items") if turns else []) or []
                                      if i.get("type") == "agentMessage"]
-                        failed = turn.get("status") == "failed"
                         return run_end(r, "failed" if failed else "done", result="\n\n".join(texts) or r["live"],
-                                       error=((turn.get("error") or {}).get("message") if failed else None))
+                                       error=err.get("message") if failed else None)
                     elif e["method"] == "thread/tokenUsage/updated":   # live: one API request's usage
                         tu, old = p.get("tokenUsage") or {}, r.get("ctx") or {}
                         last = tu.get("last") or {}
@@ -3730,6 +3751,8 @@ def run_follow(r):
                         err = p.get("error") or {}
                         if err.get("name") != "MessageAbortedError":
                             r["error"] = (err.get("data") or {}).get("message") or err.get("name")
+                            if limit_reset(r, r["error"]):
+                                return run_end(r, "failed", error=r["error"])
                     elif e["method"] == "session.idle":
                         msgs = opencode_messages(r["cwd"], r["session"], limit=200)
                         agent_texts = [m["text"] for m in msgs if m["role"] == "agent"]
@@ -3788,7 +3811,7 @@ def run_follow(r):
                     elif m == "claude/stopped":
                         return run_end(r, "stopped")
                     elif m == "claude/exited":
-                        if r.get("restored") and not r["steps"] and not r["live"]:
+                        if r.get("restored") and not r.get("wait_resume") and not r["steps"] and not r["live"]:
                             return run_fresh(r, f"Claude Code exited ({p.get('code')})")
                         return run_end(r, "failed", error=f"Claude Code exited ({p.get('code')}): {p.get('stderr_tail') or ''}"[:400])
                 runs_bump()
@@ -3803,24 +3826,207 @@ def run_ran_model(r):
     return r.get("ran_model") or r["model"]
 
 
+WAIT_GRACE = 60                      # give the provider a minute to roll over
+WAIT_TIMERS = {}                    # (task, run) -> daemon timer; guarded by TURNS_LOCK
+CODEX_LIMIT_ERRORS = ("usageLimitExceeded", "rateLimitExceeded")
+
+
+def wait_grace(kind):
+    return 0 if kind == "1m" else WAIT_GRACE   # a short rate limit is already a cooldown
+
+
+def limit_reset(r, error_text):
+    """Return a known reset (epoch seconds, window type) for a provider's usage-limit failure."""
+    agent, text = r["agent"], str(error_text or "")
+    lim = r.get("limit") or {}
+    reset, kind = lim.get("resets_at"), lim.get("type")
+    rejected = lim.get("status") == "rejected"
+
+    def known(ts):
+        return isinstance(ts, (int, float)) and 0 < ts < 253402300000  # datetime's supported years
+
+    if agent == "claude":
+        if rejected and known(reset):
+            return reset, kind or "usage"
+        match = re.search(r"You've hit your (5-hour|weekly) limit\b", text, re.I)
+        if match:
+            window = "five_hour" if match[1].lower() == "5-hour" else "seven_day"
+            if kind == window and known(reset):
+                return reset, window
+            official = official_limits() or {}
+            for w in (CLAUDE_LIMIT.get(window), official.get(window)):
+                ts = (w or {}).get("resets_at")
+                if known(ts) and ts > time.time():
+                    return ts, window
+    elif agent == "codex" and r.get("codex_error") in CODEX_LIMIT_ERRORS:
+        if r["codex_error"] == "rateLimitExceeded":
+            return time.time() + 60, "1m"
+        if rejected and known(reset):
+            return reset, kind or "usage"
+        try:
+            windows = codex_usage().get("windows") or []
+        except (codex_client.RpcError, OSError, RuntimeError):
+            windows = []
+        full = [w for w in windows if (w.get("used") or 0) >= 100
+                and known(w.get("resets_at")) and w["resets_at"] > time.time()]
+        w = max(full, key=lambda x: x["used"], default={})
+        if w:
+            return w["resets_at"], codex_window_type(w.get("mins")) or "usage"
+    elif agent == "opencode" and "insufficient balance" not in text.lower():
+        match = re.search(r"Usage limit reached for (5 hours?|7 days?|weekly)\b.*?"
+                          r"reset at (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", text, re.I | re.S)
+        if match:
+            try:
+                dt = datetime.strptime(match[2], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC8)
+                return dt.timestamp(), "five_hour" if match[1].startswith("5") else "seven_day"
+            except ValueError:
+                pass
+    return None
+
+
+def open_waits(entries):
+    closed = {e.get("run") for e in entries if e.get("kind") == "wait_end"}
+    return {e["run"]: e for e in entries if e.get("kind") == "wait" and e.get("run") not in closed}
+
+
+def arm_wait(task_id, wait, delay=1):
+    key = task_id, wait["run"]
+    with TURNS_LOCK:
+        if key in WAIT_TIMERS or (RUNS.get(wait["run"]) or {}).get("wait_end"):
+            return
+        timer = threading.Timer(min(threading.TIMEOUT_MAX, max(delay, wait["until"] - time.time())), fire_wait, key)
+        timer.daemon = True
+        WAIT_TIMERS[key] = timer
+        timer.start()
+
+
+def fire_wait(task_id, rid):
+    with TURNS_LOCK:
+        WAIT_TIMERS.pop((task_id, rid), None)
+        try:
+            finish_wait(task_id, rid, "auto")
+        except Exception:
+            LOG.exception("resuming wait %s", rid)
+
+
+def restore_waits():
+    # ponytail: read at most 200 recent task threads at startup; older waits need a manual action.
+    recent = []
+    for t in tasks_load():
+        try:
+            recent.append((thread_file(t["id"]).stat().st_mtime, t["id"]))
+        except (OSError, ValueError):
+            continue
+    for _, task_id in sorted(recent, reverse=True)[:200]:
+        try:
+            for wait in open_waits(thread_read(task_id)).values():
+                arm_wait(task_id, wait)
+        except (OSError, ValueError):
+            LOG.exception("restoring waits on task %s", task_id)
+
+
+WAIT_ACTIONS = {"now": "now", "cancel": "cancelled", "handover": "handed", "auto": "resumed"}
+
+
+def finish_wait(task_id, rid, action, agent=None, model=None):
+    """Claim a wait once, then optionally start its next run."""
+    task_get(task_id)
+    with TURNS_LOCK:
+        entries = thread_read(task_id)
+        wait = open_waits(entries).get(rid)
+        if not wait:
+            return {"ok": True}           # another action or timer already claimed it
+        source = next((e for e in entries if e.get("kind") == "run" and e.get("run") == rid), None)
+        if not source:
+            raise ValueError("the waiting run is missing from this task's thread")
+        old = RUNS.get(rid)
+        hand = action == "handover"
+        if hand and (agent not in RUN_AGENTS or agent == wait["agent"]
+                     or (model and not AGENT_MODEL_RE.fullmatch(str(model)))):
+            raise ValueError("choose a different agent and a valid model")
+        if action != "cancel":
+            sid = next((e.get("session") for e in reversed(entries)
+                        if e.get("kind") == "session" and e.get("run") == rid), None)
+            busy = bool(old and old.get("ending")) or (
+                source.get("by") == "you" and not source.get("council") and not source.get("loop")
+                and person_busy(task_id)) or (sid and any(
+                    r["status"] in ("running", "asking") and r["agent"] == wait["agent"] and r.get("session") == sid
+                    for r in list(RUNS.values())))
+            if action == "auto" and (busy or task_paused(task_id) or wait["until"] > time.time()):
+                arm_wait(task_id, wait, delay=5)
+                return {"ok": True}
+            if busy:
+                raise ValueError("another turn is still running in this task")
+        elif old and old.get("ending"):
+            raise ValueError("the run is still recording its reply")
+        how = WAIT_ACTIONS[action]
+        # ponytail: claim before launching to avoid duplicates after a crash; a crash between these
+        # two writes can lose the continuation. Its claim remains visible in the conversation.
+        thread_add(task_id, {"kind": "wait_end", "run": rid, "how": how})
+        timer = WAIT_TIMERS.pop((task_id, rid), None)
+        if timer:
+            timer.cancel()
+        if old:
+            old["wait_end"] = how
+            runs_bump()
+        if action == "cancel":
+            if old:
+                council_changeset(old)
+                council_progress(old)
+            return {"ok": True}
+        prompt = (f"Continue the work {tkname(wait['agent'])} could not finish (its usage limit was reached)."
+                  if hand else "Continue where you stopped: your usage limit has reset.")
+        context = ""
+        if hand:
+            if source.get("council") or source.get("role"):
+                context = thread_context(task_id, prompt)
+            brief = source.get("prompt")
+            if brief and not any(e.get("kind") == "message" and e.get("text") == brief for e in entries):
+                context = "\n\n".join(x for x in (context, f"Original brief:\n{brief}") if x)
+        try:
+            return {"ok": True, "run": start_run(
+                task_id, agent if hand else wait["agent"], prompt, model=model if hand else wait["model"],
+                cwd=source["cwd"], mode=source["mode"], by="you" if hand else source["by"],
+                council=source.get("council"), role=source.get("role"), loop=(old or {}).get("loop"),
+                context=context, approved=True, continue_run=not hand, replaces=rid)}
+        except (OSError, RuntimeError, ValueError) as e:
+            thread_add(task_id, {"kind": "note", "run": rid, "text": f"The continuation could not start: {e}"})
+            raise
+
+
 def run_end(r, status, result=None, error=None):
+    reset = limit_reset(r, error) if status == "failed" else None
+    wait = None
     with RUNS_COND:                         # one finalizer (a stop racing the reply)
         if r["status"] not in ("running", "asking"):
             return
+        if reset:
+            wait = {"until": reset[0] + wait_grace(reset[1]), "type": reset[1], "reason": "Usage limit reached"}
+            try:
+                thread_add(r["task"], {"kind": "wait", "run": r["id"], "agent": r["agent"], "model": r["model"],
+                                       "until": wait["until"], "type": wait["type"]})
+            except (OSError, ValueError):
+                LOG.exception("wait of run %s not recorded", r["id"])
+                wait = None
+            if wait:
+                status, error = "waiting", None
+                r["wait"] = wait
         r.update(status=status, ended=time.time(), result=result if result is not None else (r["live"] or None),
                  error=error, ending=True)  # the queue waits for the reply to be in the thread
     try:
         thread_add(r["task"], {"kind": "reply", "run": r["id"], "agent": r["agent"], "model": r["model"],
                                "where": r["where"], "status": status, "text": r["result"], "error": error,
                                "steps": r["steps"][-200:], "usage": r.get("usage"), "ran_model": run_ran_model(r),
-                               "elapsed": round(r["ended"] - r["started"], 1)})
+                               "elapsed": round(r["ended"] - r["started"], 1), **({"wait": wait} if wait else {})})
     except Exception:                       # the queue must never stay busy because a write failed
         LOG.error("reply of run %s not written\n%s", r["id"], traceback.format_exc())
     finally:
         r.pop("ending", None)
     run_drop_asks(r)
-    for hook in (council_changeset, council_progress, loop_progress, versions_after_run, graphify_after_run,
-                 turns_after_run):
+    if wait:
+        arm_wait(r["task"], {"run": r["id"], **wait})
+    hooks = () if wait else (council_changeset, council_progress, loop_progress)
+    for hook in (*hooks, versions_after_run, graphify_after_run, turns_after_run):
         try:
             hook(r)
         except Exception:
@@ -4363,7 +4569,8 @@ def council_progress(r):
     if not c or r.get("role") != "member" or c["chair_run"] or c.get("chair_waiting") or not c.get("chair"):
         return
     runs = [RUNS[x] for x in c["members"] if x in RUNS]
-    if len(runs) < c["size"] or any(x["status"] in ("running", "asking") for x in runs):
+    if len(runs) < c["size"] or any(x["status"] in ("running", "asking") or
+                                   (x["status"] == "waiting" and not x.get("wait_end")) for x in runs):
         return
     if task_paused(c["task"]):
         thread_add(c["task"], {"kind": "note", "text": "Paused: the chair waits until you resume."})
@@ -4499,8 +4706,7 @@ def loop_next(lid, r):
               f"The diff against {L['base'][:10]}:\n```diff\n{diff[:60000]}\n```\n\n"
               + (f"(The diff above is cut at 60,000 of {len(diff):,} characters; run git diff yourself for the rest.)\n\n"
                  if len(diff) > 60000 else "")
-              +
-              "Read the files you need. End with one line: VERDICT: approve, or VERDICT: changes followed by the one change you ask for.")
+              + "Read the files you need. End with one line: VERDICT: approve, or VERDICT: changes followed by the one change you ask for.")
     v = start_run(L["task"], L["reviewer"]["agent"], prompt, model=L["reviewer"].get("model") or "", mode="read",
                   continue_run=False, context="Ember attached the exact diff of the revision to review.",
                   role="reviewer", loop=lid, revision=rev)
@@ -4864,10 +5070,13 @@ def codex_limit_view(rl):
     wins = [w for w in (rl.get("primary"), rl.get("secondary")) if w]
     w = max([w for w in wins if (w.get("usedPercent") or 0) >= 100] or wins,
             key=lambda w: w.get("usedPercent") or 0, default={})
-    mins = w.get("windowDurationMins")
     return {"status": "rejected" if rl.get("rateLimitReachedType") else "allowed",
-            "type": {300: "five_hour", 10080: "seven_day"}.get(mins, f"{mins}m") if mins else None,
+            "type": codex_window_type(w.get("windowDurationMins")),
             "resets_at": w.get("resetsAt")}
+
+
+def codex_window_type(mins):
+    return {300: "five_hour", 10080: "seven_day"}.get(mins, f"{mins}m") if mins else None
 
 
 # ---------------------------------------------------------------- subscriptions
@@ -8917,6 +9126,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(steer_run(body.get("task"), body.get("text"), body.get("agent")))
                 return
 
+            if p == "/api/runs/wait":
+                action = body.get("action")
+                if action not in ("now", "cancel", "handover"):
+                    raise ValueError("a wait action is now, cancel or handover")
+                self._json(finish_wait(body.get("task"), str(body.get("run") or ""), action,
+                                       body.get("agent"), body.get("model")))
+                return
+
             if p == "/api/turn/cancel":
                 turn_cancel(task_get(body.get("task"))["id"], str(body.get("turn") or ""))
                 self._json({"ok": True})
@@ -9531,6 +9748,7 @@ def main():
     try:
         # the local-agent note reads the model runtimes (~0.6 s): warm it now, not at the first chat
         threading.Thread(target=local_agent_note, daemon=True).start()
+        restore_waits()
         srv.serve_forever()
     except KeyboardInterrupt:
         pass

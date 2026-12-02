@@ -1718,6 +1718,8 @@
              color:var(--fg); font-weight:550; }
   .cvnow .stat { margin-left:5px; }
   .cvnow .warn { color:var(--tool); }                 /* context near the window */
+  .cvwaiting { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0; }
+  #tklimit { grid-column:1 / -1; color:var(--tool); font-size:var(--fs-meta); }
   .cvsteps { list-style:none; margin:6px 0 0; padding:0; font-family:var(--sans); display:flex; flex-direction:column; gap:1px; }
   .cvsteps.sub { margin:0; padding-left:12px; border-left:1px solid var(--border); }   /* a sub-agent's steps, under its Task */
   .cvstep.grp { flex-direction:column; align-items:stretch; gap:1px; }                  /* a Task row with its sub-agent's steps below */
@@ -3164,7 +3166,8 @@
       <div class="cvtools"><button type="button" class="cvib" id="tkclip" aria-haspopup="menu" aria-label="Attach a file from the task folder" title="attach a file from the task folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L14.5 7"/></svg></button>
       <button type="button" class="cvib cvat" id="tkat" aria-haspopup="dialog" aria-label="Mention an agent" title="@: who answers this message">@</button>
       <button class="btn-quiet" type="button" id="tkstop" hidden>Stop</button>
-      <button class="cvsend" id="tksend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/></svg><span>Send</span></button></div></form>
+      <button class="cvsend" id="tksend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/></svg><span>Send</span></button></div>
+      <div id="tklimit" role="status" hidden></div></form>
     <div class="cvhint"><span id="tkhintK">↵ to send</span><span>The lead sees this conversation; implementers and the reviewer get only their brief</span></div>
     </div>
   </section>
@@ -10248,6 +10251,8 @@ async function openTask(id, inPane){
 }
 function renderTaskHead(){
   const t = TK.cur;
+  const notice = $("#tklimit");
+  if(notice.dataset.task !== (t || TK.draft && TK.draft.task || {}).id) notice.hidden = true;
   renderTeam(); tkSideRender();
   $("#tkin").hidden = !(!t && TK.draft && !TK.inPane);
   // the header stays: on a narrow window its ☰ is the way to the task list
@@ -11105,7 +11110,7 @@ $("#tkhgo").onclick = async () => {
    read-only, a chair compares) or a review loop (one writes, another reviews
    the exact revision, Ember runs the check). @mentions pick for one message. */
 const THR = {th: null, seq: 0, pick: new Set()};          // pick: run ids ticked for Compare
-const RUN_STATUS = {running: "Working", asking: "Needs you", done: "Ready", failed: "Failed", stopped: "Stopped"};
+const RUN_STATUS = {running: "Working", asking: "Needs you", done: "Ready", failed: "Failed", stopped: "Stopped", waiting: "Waiting for the limit"};
 // review notes (stored comments, your verdict, an accepted output) alone do not make a one-agent task a thread
 const tkThreadOn = () => !!(THR.th && THR.th.entries.some(e => !/^(comment|resolved|reopened|accepted)$/.test(e.kind) && !(e.kind === "verdict" && e.by === "you")));
 // the composer's choice: {targets: [{agent, model}], mode, kind: each|council|loop, chair, check}
@@ -11158,21 +11163,39 @@ function parseMentions(text){
   out.text = rest.trim() || text.trim();
   return out;
 }
+function tkLimitNotice(t, targets){
+  const now = Date.now() / 1000, notice = $("#tklimit");
+  const o = lastUsage && lastUsage.official;
+  const windows = {claude: o && o.five_hour && {...o.five_hour, used: o.five_hour.used_percentage},
+    codex: ((lastCodexUsage && lastCodexUsage.windows) || []).find(w => w.mins === 300)};
+  const lines = [...new Set(targets.map(x => x.agent))].flatMap(a => {
+    const w = windows[a], name = a === "claude" ? "Claude" : "Codex";
+    return w && w.used >= 90 && w.resets_at > now
+      ? [`${name}'s 5-hour window is at ${Math.round(w.used)}%: this run may stop and wait until ${cvResetTime(w.resets_at)}.`] : [];
+  });
+  notice.dataset.task = t.id;
+  notice.textContent = lines.join(" ");
+  notice.hidden = !lines.length;
+}
 async function tkSendThread(text, t = TK.cur, to = tkTo(), m = parseMentions(text)){
   const targets = m.targets.length ? m.targets : to.targets;
   // @mentions keep "in parallel" (so two models of one agent can race: @codex:a @codex:b)
   const kind = m.council ? "council" : m.targets.length && to.kind !== "parallel" ? "each" : to.kind;
   if(kind === "parallel"){
     if(targets.length < 2) throw new Error("In parallel takes 2 to 4 agents: tick another in To:, or address them with @");
+    tkLimitNotice(t, targets);
     await api("/api/council", {task: t.id, question: m.text, members: targets, chair: null, mode: "edit"});
   } else if(kind === "council"){
     const members = targets.length >= 2 ? targets : [{agent: "claude", model: ""}, {agent: "codex", model: ""}];
     const chair = to.chair || members[0];
+    tkLimitNotice(t, [...members, chair]);
     await api("/api/council", {task: t.id, question: m.text, members, chair, mode: "read"});
   } else if(kind === "loop"){
+    tkLimitNotice(t, targets.slice(0, 1));
     await api("/api/loop", {task: t.id, brief: m.text, writer: targets[0], reviewer: targets[1] || targets[0],
                             check: to.check || "", rounds: 1});
   } else {
+    tkLimitNotice(t, targets);
     await api("/api/runs", {task: t.id, text: m.text, targets: targets.map(x => ({...x, mode: to.mode}))});
   }
 }
@@ -11285,10 +11308,36 @@ function cvNow(r, st, steps, asks){
     lim != null ? `Limit reached · ${fmtCountdown(lim)}` : "",
   ].filter(Boolean).join(" · ")}</p>`;
 }
+function cvResetTime(ts, weekday = false){
+  const d = new Date(ts * 1000);
+  const time = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
+  return weekday ? d.toLocaleDateString([], {weekday: "short"}) + " " + time : time;
+}
+function cvResetLine(reset, type, now = Date.now() / 1000){
+  const left = reset - now, m = Math.ceil(left / 60), soon = left <= 20 * 3600;
+  const window = {five_hour: "5-hour limit", seven_day: "weekly limit", "1m": "short-term rate limit"}[type]
+    || (/^\d+m$/.test(type) ? type.slice(0, -1) + "-minute limit" : "usage limit");
+  const span = m >= 36 * 60 ? Math.round(m / 1440) + " days"
+    : m >= 60 ? Math.floor(m / 60) + "h" + (m % 60 ? String(m % 60).padStart(2, "0") : "") : m + "m";
+  return `Waiting for the ${window} to reset ${soon ? "at" : "on"} ${cvResetTime(reset, !soon)}`
+    + (left <= 0 ? " (reset time reached)" : ` (in ${span})`);
+}
+function cvWait(e, wait){
+  const reset = wait.until - (wait.type === "1m" ? 0 : 60);  // show the provider reset before the grace minute
+  const data = `data-waitrun="${esc(e.run)}"`;
+  return `<p class="cvnow" role="status" data-wait-reset="${reset}" data-wait-type="${esc(wait.type)}">${esc(cvResetLine(reset, wait.type))}</p>
+    <div class="cvwaiting"><button type="button" class="btn" ${data} data-wait="now">Continue now</button>
+    <button type="button" class="btn" ${data} data-wait="handover" aria-haspopup="menu">Hand over…</button>
+    <button type="button" class="btn-quiet" ${data} data-wait="cancel">Cancel</button></div>`;
+}
 // the elapsed clock of every running card: one timer for the whole page, started once here
 function tickSince(){
   const now = Date.now() / 1000;
   for(const el of document.querySelectorAll("[data-since]")) el.textContent = fmtSince(now - el.dataset.since);
+  for(const el of document.querySelectorAll("[data-wait-reset]")){
+    const text = cvResetLine(+el.dataset.waitReset, el.dataset.waitType, now);
+    if(el.textContent !== text) el.textContent = text;
+  }
 }
 poll(tickSince, 1000);
 const cvAbs = (f, cwd) => /^[~/]|^[A-Za-z]:[\\/]/.test(f) || !cwd ? f : joinPath(cwd, f);
@@ -11306,7 +11355,8 @@ async function cvOpenFile(f){
 }
 // one agent answer, as in the Claude app: a small "who · model" line, the text, its tool calls folded under it
 function runCard(e, r, rep, compact){
-  r = r || {}; const st = (rep && rep.status) || r.status || e.status || "running";
+  r = r || {};
+  const st = r.wait ? "waiting" : (rep && rep.status) || r.status || e.status || "running";
   const text = rep ? (rep.text || "") : (r.live || "");
   const steps = (rep && rep.steps) || r.steps || [];
   const files = [...new Set(steps.filter(s => /files|edit|write|multiedit|patch/i.test(s.kind || "")).map(s => s.text.replace(/^[^:]*:\s*/, "")))];
@@ -11322,7 +11372,7 @@ function runCard(e, r, rep, compact){
     <div class="cvmain">
     <div class="rh cvmeta" title="${esc(meta)}">${cvAv(e.agent, true)}<b>${esc(name)}</b>
       <span class="cvtag">${esc(agentModelLabel(e.agent, e.model).replace(/ · local$/, ""))}</span>${cvTime(e.ts)}<span class="sr-only">${esc(meta)}</span>
-      ${st !== "done" ? `<span class="stat ${CV_ST[st] || ""}">${RUN_STATUS[st] || esc(st)}</span>` : ""}
+      ${st !== "done" && !r.wait_end ? `<span class="stat ${CV_ST[st] || ""}">${RUN_STATUS[st] || esc(st)}</span>` : ""}
       <button type="button" class="cvib cvmore" data-runmenu="${esc(e.run)}" aria-haspopup="menu" aria-label="${esc(name)}'s answer: actions">⋯</button></div>
     ${text ? cvBody(text, "rbody", true) : ""}
     ${rep && rep.error ? `<div class="rerr">${esc(rep.error)}</div>` : ""}
@@ -11336,6 +11386,7 @@ function runCard(e, r, rep, compact){
       <span class="hact" style="margin:0"><button class="btn-primary" data-runallow="${esc(e.run)}">Allow</button>
       <button class="btn-quiet" data-runstop="${esc(e.run)}">Decline</button></span></div>` : ""}
     ${on && n ? rows(steps.slice(-3)) : ""}${on ? cvNow(r, st, steps, asks) : ""}
+    ${st === "waiting" && r.wait && !r.wait_end ? cvWait(e, r.wait) : ""}
     <details class="cvused"><summary>${n ? `Used ${n} tool${n === 1 ? "" : "s"}` : "Details"}${more ? `<span> · ${more}</span>` : ""}</summary>
       <div class="act">
         <h5>Tool calls the agent reported</h5>${n ? rows(steps, true) : `<div class="na">none reported</div>`}
@@ -11372,7 +11423,12 @@ function renderThread(){
   const box = $("#tkconv"), sc = $("#tkscroll"), atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
   const th = THR.th, runs = Object.fromEntries((th.runs || []).map(r => [r.id, r]));
   const reps = {}, runE = {};
-  for(const e of th.entries){ if(e.kind === "reply") reps[e.run] = e; if(e.kind === "run") runE[e.run] = e; }
+  for(const e of th.entries){
+    if(e.kind === "reply") reps[e.run] = e;
+    if(e.kind === "run") runE[e.run] = e;
+    if(e.kind === "wait") runs[e.run] = {...runs[e.run], wait: e};
+    if(e.kind === "wait_end") runs[e.run] = {...runs[e.run], wait_end: e.how};
+  }
   const councilRuns = new Set(th.entries.filter(e => e.kind === "run" && e.council).map(e => e.run));
   const chip = (rev, base) => `<span class="revchip" data-rev="${esc(rev || "")}"${base ? ` data-base="${esc(base)}"` : ""} title="review this exact revision">${esc((rev || "none").slice(0, 10))}</span>`;
   // who did it: the entry's own "by", else the agent of its run
@@ -11405,9 +11461,9 @@ function renderThread(){
         <span>· <code>${esc(checks.map(x => x.text.replace(/^ran\s+/, "")).join("; "))}</code> · reported by the agent</span>`);
     } else if(e.kind === "council"){
       const mem = th.entries.filter(x => x.kind === "run" && x.council === e.council && x.role === "member");
-      const chair = th.entries.find(x => x.kind === "run" && x.council === e.council && x.role === "chair");
+      const chairs = th.entries.filter(x => x.kind === "run" && x.council === e.council && x.role === "chair");
       const par = e.mode === "edit" && !e.chair;
-      let chairHtml = chair ? runCard(chair, runs[chair.run], reps[chair.run]) : par ? "" : cvCoord("users", `The chair (${esc(e.chair ? tkName(e.chair.agent) : "none")}) compares once every member has answered.`);
+      let chairHtml = chairs.length ? chairs.map(x => runCard(x, runs[x.run], reps[x.run])).join("") : par ? "" : cvCoord("users", `The chair (${esc(e.chair ? tkName(e.chair.agent) : "none")}) compares once every member has answered.`);
       // [A1] in the chair's synthesis: a link to that member's card
       chairHtml = chairHtml.replace(/\[A(\d)\]/g, (x, n) => mem[n - 1] ? `<span class="cite" data-cite="${esc(mem[n - 1].run)}">[A${n}]</span>` : x);
       h += `<div class="council"><div class="q">${CV_IC.users}<span>${par ? "In parallel, each in its own worktree" : "Council" + (e.mode === "edit" ? " (each in its own worktree)" : " · read-only")}: ${esc(e.question || "")}</span></div>
@@ -11457,6 +11513,9 @@ function renderThread(){
                    `<button type="button" class="cvlink" data-turncancel="${esc(e.turn)}">Cancel</button>`);
     } else if(e.kind === "loop"){
       h += cvCoord("loop", `Review loop: <b>${esc(tkName(e.writer.agent))}</b> writes, <b>${esc(tkName(e.reviewer.agent))}</b> reviews the exact revision, up to ${plural(e.rounds, "round")}${e.check ? ` · check <code>${esc(e.check)}</code>` : ""}`);
+    } else if(e.kind === "wait_end"){
+      const say = {resumed: "continued after the limit reset", now: "continued early", cancelled: "had its wait cancelled", handed: "handed the work to another agent"}[e.how];
+      if(say) h += cvCoord("arrow", `<b>${who(e)}</b> ${say}.`);
     } else if(["pause", "resume", "note", "approved", "loop_end"].includes(e.kind)){
       const say = {pause: "You paused: relays, chairs and next steps wait.", resume: "You resumed.",
                    approved: "You allowed an agent's editing run.", loop_end: "Review loop finished."}[e.kind] || e.text;
@@ -11481,15 +11540,36 @@ function renderThread(){
 // the header: each agent's latest state, Pause, Compare runs
 function threadHeadChips(){
   const latest = {};
-  for(const r of (THR.th && THR.th.runs) || []) if(!latest[r.agent] || r.started > latest[r.agent].started) latest[r.agent] = r;
+  for(const r of (THR.th && THR.th.runs) || [])
+    if(!r.wait_end && (!latest[r.agent] || r.started > latest[r.agent].started)) latest[r.agent] = r;
   for(const a of (THR.th && THR.th.asks) || []) if(latest[a.agent]) latest[a.agent] = {...latest[a.agent], status: "asking"};
   return Object.values(latest).map(r => `<span class="pill ${r.status}" title="${esc(agentModelLabel(r.agent, r.model))}">${esc(tkName(r.agent, true))}${r.model ? " · " + esc(agentModelLabel(r.agent, r.model)) : ""} · ${RUN_STATUS[r.status] || r.status}</span>`).join("");
 }
 $("#tkconv").addEventListener("click", async ev => {
-  const b = ev.target.closest("[data-thask],[data-runstop],[data-runallow],[data-runfwd],[data-cite],[data-rev],[data-runmenu],[data-out],[data-file],[data-wt]");
+  const b = ev.target.closest("[data-thask],[data-runstop],[data-runallow],[data-runfwd],[data-cite],[data-rev],[data-runmenu],[data-out],[data-file],[data-wt],[data-wait]");
   if(!b) return;
   try{
     if(b.dataset.runmenu) cvRunMenu(b);
+    else if(b.dataset.wait){
+      const run = b.dataset.waitrun, task = TK.cur.id, action = b.dataset.wait;
+      const send = async pick => {
+        b.disabled = true;
+        try{ await api("/api/runs/wait", {task, run, action, ...pick}); }
+        catch(e){ toast(e.message, {kind: "err"}); }
+        finally{ b.disabled = false; }
+      };
+      if(action === "handover"){
+        const source = THR.th.entries.find(e => e.kind === "run" && e.run === run);
+        const roles = roleOf(TK.cur), cat = await teamCat();
+        if(!b.isConnected) return;
+        const targets = [...cat, roles.lead, roles.reviewer, ...roles.implementers]
+          .filter((x, i, all) => x.agent !== source.agent && all.findIndex(y => sameAM(x, y)) === i);
+        openMenu(b, m => {
+          for(const {agent, model} of targets)
+            menuItem(m, pickLabel({agent, model}), "", () => send({agent, model}));
+        }, "Hand over to another agent");
+      } else await send();
+    }
     else if(b.dataset.file) cvOpenFile(b.dataset.file);
     else if(b.dataset.wt){
       const r = ((THR.th && THR.th.runs) || []).find(x => x.id === b.dataset.wtrun) || {};
@@ -12158,7 +12238,7 @@ var CV_IC = {
   folder: cvSvg('<path d="M3 6h6l2 2h10v11H3z"/>'), play: cvSvg('<path d="M7 5v14l11-7z"/>'),
 };
 // a run's status as the shared .stat (colour and text)
-var CV_ST = {running: "working", asking: "needs", done: "done", failed: "failed", stopped: "waiting"};
+var CV_ST = {running: "working", asking: "needs", done: "done", failed: "failed", stopped: "waiting", waiting: "waiting"};
 // avatars: the agent's mark (Cl, Cx, Oc, Pi) on its colour; you: YOU_INITIAL
 function cvAv(a, sm){
   const mark = {claude: "Cl", codex: "Cx", opencode: "Oc", pi: "Pi"}[a];

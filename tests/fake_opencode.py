@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = os.environ.get("FAKE_OPENCODE_VERSION", "1.19.6")
@@ -88,6 +89,14 @@ def _turn(sid, directory, text, system=None):
            "parts": []}
     s["messages"].append(msg)
     emit(directory, "message.updated", {"sessionID": sid, "info": msg["info"]})
+    if text.rstrip().endswith(("wait-limit", "no-credit")):
+        reset = datetime.now(timezone(timedelta(hours=8))) + timedelta(hours=1)
+        message = ("Insufficient balance or no resource package" if text.rstrip().endswith("no-credit") else
+                   f"Usage limit reached for 5 hour. Your limit will reset at {reset:%Y-%m-%d %H:%M:%S}")
+        msg["info"]["error"] = {"name": "APIError", "data": {"message": message, "statusCode": 429}}
+        emit(directory, "session.error", {"sessionID": sid, "error": msg["info"]["error"]})
+        emit(directory, "session.idle", {"sessionID": sid})
+        return
     reply = "echo: " + text
     if "run" in text:
         pid = nid("per")
